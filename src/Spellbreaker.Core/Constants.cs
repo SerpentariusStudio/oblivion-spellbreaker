@@ -1,0 +1,37 @@
+namespace Spellbreaker.Core;
+
+/// <summary>
+/// Central, deliberately-edited constants. Bump <see cref="MaxSessionMinutes"/> in
+/// source once the tool is trusted — there is intentionally no runtime setting for it,
+/// so a slip of the finger can never raise the ceiling.
+/// </summary>
+public static class Constants
+{
+    public const string AppName = "Spellbreaker";
+
+    /// <summary>Hard ceiling on a session length. Raised to 6 hours (see SPEC.md).</summary>
+    public const int MaxSessionMinutes = 360;
+
+    /// <summary>A session must last at least this long.</summary>
+    public const int MinSessionMinutes = 1;
+
+    /// <summary>How often the enforcer sweeps for forbidden processes.</summary>
+    public const int PollIntervalMs = 500;
+
+    /// <summary>Named pipe the service hosts to receive START requests from the UI.</summary>
+    public const string ControlPipeName = "spellbreaker-control";
+
+    /// <summary>SYSTEM-owned data directory. Install script locks its ACL.</summary>
+    public static string DataDir =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            AppName);
+
+    /// <summary>Authoritative session state. Readable by all, writable by SYSTEM only.</summary>
+    public static string StateFile => Path.Combine(DataDir, "session.json");
+
+    /// <summary>User-editable denylist/config. Only consulted when IDLE; frozen at start.</summary>
+    public static string ConfigFile => Path.Combine(DataDir, "config.json");
+
+    public static string LogFile => Path.Combine(DataDir, "spellbreaker.log");
+}

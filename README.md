@@ -1,0 +1,71 @@
+# Spellbreaker
+
+A Windows 11 focus lock. Start a fixed-length session and distracting apps (browsers,
+game launchers, chat) are killed on sight and cannot relaunch until the timer expires.
+**There is no early exit** — modeled on a locked chest with a timer.
+
+See [`SPEC.md`](SPEC.md) for the full design and the decisions behind it.
+
+## Status: v1 (M1–M5 implemented)
+
+- ✅ Enforcer kill-loop (terminates denylisted processes every 0.5s)
+- ✅ Windows Service (LocalSystem, auto-start, restart-on-fail, resumes after reboot)
+- ✅ Fixed-timer sessions, **capped at 6 hours**, reject-don't-clamp, no early exit
+- ✅ Denylist frozen at session start (editing config mid-session does nothing)
+- ✅ Countdown tray UI with deliberate typed-duration entry
+- ✅ Tamper hardening: data-dir ACL, service-control ACL, never-kill guard
+- ⏳ Optional later: block log, scheduled recurring blocks, allowlist mode
+
+## Layout
+
+```
+src/Spellbreaker.Core/     shared: constants, session model, store, denylist, rules
+src/Spellbreaker.Service/  LocalSystem Windows Service (enforcer + control pipe)
+src/Spellbreaker.Tray/     WPF countdown overlay + session start
+install/                   install.ps1 / uninstall.ps1
+```
+
+## Build
+
+```powershell
+dotnet build Spellbreaker.sln -c Release
+```
+
+## Try it WITHOUT installing the service (safe console mode)
+
+The service exe runs as a plain console app when launched directly — this is the M1
+harness. To avoid touching real apps, point the denylist at something harmless first:
+
+```powershell
+# 1. seed a safe denylist
+'{ "Denylist": [ "notepad.exe" ] }' | Out-File C:\ProgramData\Spellbreaker\config.json -Encoding utf8
+# 2. run the enforcer in a console
+dotnet src\Spellbreaker.Service\bin\Release\net8.0-windows\Spellbreaker.Service.dll
+# 3. in another window, run the tray, type a number 1–10, click "Lock in", launch notepad.
+dotnet src\Spellbreaker.Tray\bin\Release\net8.0-windows\Spellbreaker.Tray.dll
+```
+
+## Install for real (elevated)
+
+```powershell
+# from an Administrator PowerShell:
+./install/install.ps1
+```
+
+This publishes to `C:\Program Files\Spellbreaker`, registers the hardened service, locks
+`C:\ProgramData\Spellbreaker`, and adds the tray to logon autostart.
+
+To remove (elevated): `./install/uninstall.ps1`
+
+## Changing the cap or the denylist
+
+- **Session cap** is `MaxSessionMinutes` in `src/Spellbreaker.Core/Constants.cs`. It is
+  intentionally a source constant with no runtime setting — recompile to change it.
+- **Denylist** lives in `C:\ProgramData\Spellbreaker\config.json` and is editable **only
+  while idle**; it is frozen for the duration of each session.
+
+## The honest limits (by design)
+
+Soft-friction model: defeating an active lock requires UAC elevation and ultimately a
+Safe Mode boot — deliberately slower than an impulse, not impossible. If you start using
+those escapes impulsively, graduate to the stronger models in `SPEC.md` §1/§6.

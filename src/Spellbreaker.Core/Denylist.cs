@@ -1,0 +1,49 @@
+namespace Spellbreaker.Core;
+
+/// <summary>
+/// The set of process image names that get killed on sight during a session, plus the
+/// hard never-kill guard that overrides any match so the desktop can't be wrecked.
+/// </summary>
+public sealed class Config
+{
+    /// <summary>Process image names (with or without .exe) to terminate during a session.</summary>
+    public List<string> Denylist { get; set; } = new(DefaultDenylist);
+
+    public static readonly string[] DefaultDenylist =
+    {
+        // Browsers — web policy is "none during sessions".
+        "firefox.exe", "chrome.exe", "msedge.exe", "opera.exe", "opera_gx.exe",
+        "brave.exe", "vivaldi.exe", "iexplore.exe",
+
+        // Game platforms / launchers.
+        "steam.exe", "steamwebhelper.exe", "EpicGamesLauncher.exe", "GalaxyClient.exe",
+        "Battle.net.exe", "Origin.exe", "EADesktop.exe", "RiotClientServices.exe",
+        "UbisoftConnect.exe", "UplayWebCore.exe",
+
+        // Chat / feeds.
+        "Discord.exe", "Telegram.exe", "Slack.exe",
+    };
+
+    public static Config Default() => new();
+}
+
+/// <summary>
+/// Processes that must NEVER be killed regardless of the denylist — killing these would
+/// break the session, the desktop, or the OS. Compared case-insensitively, sans ".exe".
+/// </summary>
+public static class NeverKill
+{
+    public static readonly HashSet<string> Names = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // Core OS / shell.
+        "system", "registry", "smss", "csrss", "wininit", "winlogon", "services",
+        "lsass", "svchost", "explorer", "dwm", "fontdrvhost", "sihost", "ctfmon",
+        "runtimebroker", "taskhostw", "searchhost", "startmenuexperiencehost",
+
+        // Spellbreaker's own processes.
+        "Spellbreaker.Service", "Spellbreaker.Tray",
+    };
+
+    public static bool IsProtected(string processNameNoExt) =>
+        Names.Contains(processNameNoExt);
+}
