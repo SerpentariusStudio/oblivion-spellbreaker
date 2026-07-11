@@ -104,11 +104,11 @@ Stored as a list of process image names (case-insensitive), matched on exact
 filename. Ship with sensible defaults; user-editable **only while IDLE**.
 
 Default denylist:
-- Browsers: `firefox.exe`, `chrome.exe`, `msedge.exe`, `opera.exe`, `brave.exe`,
-  `vivaldi.exe`, `iexplore.exe`
+- Browsers: `firefox.exe`, `chrome.exe`, `msedge.exe`, `opera.exe`, `opera_gx.exe`,
+  `brave.exe`, `vivaldi.exe`, `iexplore.exe`
 - Game platforms: `steam.exe`, `steamwebhelper.exe`, `EpicGamesLauncher.exe`,
   `GalaxyClient.exe` (GOG), `Battle.net.exe`, `Origin.exe`, `EADesktop.exe`,
-  `RiotClientServices.exe`, `Ubisoft*` (Connect)
+  `RiotClientServices.exe`, `UbisoftConnect.exe`, `UplayWebCore.exe`
 - Chat/feeds (optional, recommend on): `Discord.exe`, `Telegram.exe`, `Slack.exe`
 
 Notes:
