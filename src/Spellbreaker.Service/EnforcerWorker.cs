@@ -17,6 +17,10 @@ public sealed class EnforcerWorker : BackgroundService
     {
         Log.Write("Enforcer started.");
 
+        // Make sure a schedule exists on disk (default: nightly 22:00–06:00) so the tray
+        // can read it and the operator can see what's in force.
+        Store.SeedScheduleIfMissing();
+
         // Resume semantics: if we come up (e.g. after a reboot) and a session is still
         // within its deadline, it stays locked. Reboot is not an escape hatch.
         var resumed = Store.LoadState();
@@ -43,6 +47,10 @@ public sealed class EnforcerWorker : BackgroundService
 
     private void Tick()
     {
+        // The nightly scheduler runs first: it may arm (or extend) the authoritative
+        // session before we read it below, so a scheduled window enforces on this same tick.
+        ApplySchedule();
+
         var state = Store.LoadState();
 
         if (!state.Active)
@@ -66,6 +74,59 @@ public sealed class EnforcerWorker : BackgroundService
         }
 
         EnforceKills(state.FrozenDenylist);
+    }
+
+    /// <summary>
+    /// Nightly scheduler. Promotes any due schedule change, then — if the wall clock is
+    /// inside the active window — makes sure an unbreakable session is armed to cover it.
+    /// The window only <i>starts</i> the lock; once armed, enforcement runs off the ordinary
+    /// session state (frozen denylist, no early exit, absolute UTC end), so disabling the
+    /// schedule mid-window, a reboot, or a clock change cannot cut the night short.
+    /// </summary>
+    private void ApplySchedule()
+    {
+        var schedule = Store.LoadSchedule();
+
+        // A staged change becomes effective only after its delay — and even then it just
+        // governs future arming, never a session already locked in for tonight.
+        if (ScheduleManager.PromoteIfDue(schedule, DateTime.UtcNow))
+        {
+            Store.SaveSchedule(schedule);
+            Log.Write($"Scheduled change now in effect: {schedule.Active}.");
+        }
+
+        if (!ScheduleMath.TryCurrentWindowEnd(schedule.Active, DateTime.Now, out var endLocal))
+            return;
+
+        var endUtc = DateTime.SpecifyKind(endLocal, DateTimeKind.Local).ToUniversalTime();
+        var state = Store.LoadState();
+
+        if (state is { Active: true } && !state.Expired)
+        {
+            // Something is already locked (a manual session, or an earlier arming). Never
+            // shorten it — but do extend it so it can't end before the scheduled window does.
+            if (state.EndUtc is { } current && current < endUtc)
+            {
+                state.EndUtc = endUtc;
+                Store.SaveState(state);
+                Log.Write($"Nightly window extends the active lock to {endUtc.ToLocalTime():HH:mm} local.");
+            }
+            return;
+        }
+
+        // Idle inside the window → arm it as a full session, freezing the denylist now.
+        var config = Store.LoadConfig();
+        var armed = new SessionState
+        {
+            Active = true,
+            StartedUtc = DateTime.UtcNow,
+            EndUtc = endUtc,
+            DurationMinutes = Math.Max(1, (int)Math.Ceiling((endUtc - DateTime.UtcNow).TotalMinutes)),
+            FrozenDenylist = SessionManager.NormalizeAll(config.Denylist).ToList(),
+        };
+        Store.SaveState(armed);
+        Log.Write($"Nightly schedule armed: locked until {endUtc.ToLocalTime():HH:mm} local, " +
+                  $"{armed.FrozenDenylist.Count} denied name(s).");
     }
 
     private static void EnforceKills(IReadOnlyCollection<string> frozenDenylist)

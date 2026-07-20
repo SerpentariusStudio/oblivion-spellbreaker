@@ -16,6 +16,11 @@ namespace Spellbreaker.Service;
 /// Protocol (one line each, UTF-8):
 ///   "START &lt;minutes&gt;"  -&gt;  "OK &lt;message&gt;"  |  "ERR &lt;message&gt;"
 ///   "STATUS"            -&gt;  "ACTIVE &lt;secondsRemaining&gt;"  |  "IDLE"
+///   "SCHED"             -&gt;  human-readable active (and any pending) schedule
+///   "SCHED SET on HH:mm HH:mm" | "SCHED SET off"  -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///
+/// Note: there is deliberately no STOP, and no way to <i>weaken</i> the schedule without the
+/// built-in delay — the service applies <see cref="ScheduleManager"/>'s rules, not the UI.
 /// </summary>
 public sealed class ControlPipeServer : BackgroundService
 {
@@ -88,6 +93,9 @@ public sealed class ControlPipeServer : BackgroundService
                 : "IDLE";
         }
 
+        if (command.StartsWith("SCHED", StringComparison.OrdinalIgnoreCase))
+            return DispatchSchedule(command);
+
         var parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 2 && parts[0].Equals("START", StringComparison.OrdinalIgnoreCase))
         {
@@ -101,4 +109,53 @@ public sealed class ControlPipeServer : BackgroundService
 
         return "ERR Unknown command.";
     }
+
+    private static string DispatchSchedule(string command)
+    {
+        // "SCHED" / "SCHED STATUS" — report the active (and any pending) schedule.
+        var tokens = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var schedule = Store.LoadSchedule();
+
+        if (tokens.Length == 1 || tokens[1].Equals("STATUS", StringComparison.OrdinalIgnoreCase))
+        {
+            var s = $"SCHED {schedule.Active}";
+            if (schedule.HasPending)
+                s += $"; pending '{schedule.Pending}' at {schedule.PendingEffectiveUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm}";
+            return s;
+        }
+
+        if (!tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
+            return "ERR Usage: SCHED [STATUS] | SCHED SET on HH:mm HH:mm | SCHED SET off";
+
+        // "SCHED SET off"
+        if (tokens.Length >= 3 && tokens[2].Equals("off", StringComparison.OrdinalIgnoreCase))
+        {
+            var desired = schedule.Active.Clone();
+            desired.Enabled = false;
+            return ApplyScheduleChange(schedule, desired);
+        }
+
+        // "SCHED SET on HH:mm HH:mm"
+        if (tokens.Length == 5 && tokens[2].Equals("on", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseHm(tokens[3], out var start) || !TryParseHm(tokens[4], out var end))
+                return "ERR Times must be HH:mm (24-hour), e.g. SCHED SET on 22:00 06:00.";
+
+            var desired = new NightlySchedule { Enabled = true, StartLocal = start, EndLocal = end };
+            return ApplyScheduleChange(schedule, desired);
+        }
+
+        return "ERR Usage: SCHED SET on HH:mm HH:mm | SCHED SET off";
+    }
+
+    private static string ApplyScheduleChange(ScheduleState schedule, NightlySchedule desired)
+    {
+        var result = ScheduleManager.Request(schedule, desired, DateTime.UtcNow);
+        if (result.Ok) Store.SaveSchedule(schedule);
+        Log.Write($"SCHED SET {desired} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
+        return (result.Ok ? "OK " : "ERR ") + result.Message;
+    }
+
+    private static bool TryParseHm(string text, out TimeOnly time) =>
+        TimeOnly.TryParseExact(text, "HH:mm", out time) || TimeOnly.TryParse(text, out time);
 }

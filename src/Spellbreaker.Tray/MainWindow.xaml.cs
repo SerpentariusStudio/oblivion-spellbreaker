@@ -42,16 +42,35 @@ public partial class MainWindow : Window
         {
             IdlePanel.Visibility = Visibility.Collapsed;
             LockedPanel.Visibility = Visibility.Visible;
-            var r = state.Remaining;
-            Countdown.Text = $"{(int)r.TotalMinutes:00}:{r.Seconds:00}";
-            _tray.Text = $"Spellbreaker — locked {(int)r.TotalMinutes:00}:{r.Seconds:00}";
+            var text = FormatCountdown(state.Remaining);
+            Countdown.Text = text;
+            _tray.Text = $"Spellbreaker — locked {text}";
         }
         else
         {
             LockedPanel.Visibility = Visibility.Collapsed;
             IdlePanel.Visibility = Visibility.Visible;
+            SchedInfo.Text = DescribeSchedule();
             _tray.Text = "Spellbreaker — idle";
         }
+    }
+
+    /// <summary>MM:SS for short sessions, H:MM:SS once a lock runs an hour or longer (e.g. a nightly window).</summary>
+    private static string FormatCountdown(TimeSpan r) =>
+        r.TotalHours >= 1
+            ? $"{(int)r.TotalHours}:{r.Minutes:00}:{r.Seconds:00}"
+            : $"{r.Minutes:00}:{r.Seconds:00}";
+
+    /// <summary>Read-only view of the nightly schedule for the idle panel.</summary>
+    private static string DescribeSchedule()
+    {
+        var sched = Store.LoadSchedule();
+        var line = sched.Active.Enabled
+            ? $"Nightly lock: {sched.Active.StartLocal:HH\\:mm}–{sched.Active.EndLocal:HH\\:mm}"
+            : "Nightly lock: off";
+        if (sched.HasPending)
+            line += $"\n(change to '{sched.Pending}' at {sched.PendingEffectiveUtc!.Value.ToLocalTime():MMM d HH:mm})";
+        return line;
     }
 
     // ---- start a session -----------------------------------------------------------

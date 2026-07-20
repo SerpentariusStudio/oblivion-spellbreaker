@@ -14,7 +14,10 @@ See [`SPEC.md`](SPEC.md) for the full design and the decisions behind it.
 - ✅ Denylist frozen at session start (editing config mid-session does nothing)
 - ✅ Countdown tray UI with deliberate typed-duration entry
 - ✅ Tamper hardening: data-dir ACL, service-control ACL, never-kill guard
-- ⏳ Optional later: block log, scheduled recurring blocks, allowlist mode
+- ✅ **Nightly schedule** (default 22:00–06:00, on): auto-arms an unbreakable session each
+  night; weakening it takes 24h and never cuts the current night short (tray shows it; edit
+  via the `SCHED` pipe command — in-tray editor still to come)
+- ⏳ Optional later: block log, allowlist mode
 
 ## Layout
 
@@ -56,6 +59,26 @@ This publishes to `C:\Program Files\Spellbreaker`, registers the hardened servic
 `C:\ProgramData\Spellbreaker`, and adds the tray to logon autostart.
 
 To remove (elevated): `./install/uninstall.ps1`
+
+## The nightly schedule
+
+A recurring nightly lock runs automatically — no manual launch. **Default: 22:00–06:00,
+enabled.** Each night the service arms an ordinary no-early-exit session for the window, so
+it behaves exactly like a manual lock (frozen denylist, survives reboot, no stop).
+
+The schedule file (`C:\ProgramData\Spellbreaker\schedule.json`) is SYSTEM-owned and
+read-only to you, so it can't be edited on a whim. Change it through the service pipe:
+
+```powershell
+# view the active (and any pending) schedule
+# on/off + times; enabling is immediate, weakening waits 24h and can't affect tonight
+#   SCHED
+#   SCHED SET on 22:00 06:00
+#   SCHED SET off
+```
+
+(These go over the `spellbreaker-control` named pipe — the tray currently *displays* the
+schedule; a built-in editor is the one remaining piece.)
 
 ## Changing the cap or the denylist
 

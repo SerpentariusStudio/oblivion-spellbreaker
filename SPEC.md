@@ -96,6 +96,37 @@ session:
 - **Reboot/logout during lock:** session persists (end-time is wall-clock absolute);
   service resumes enforcement on next start.
 
+### 4.1 Scheduled nightly windows
+
+In addition to manual start, the service enforces a **recurring nightly window** (default
+**22:00–06:00 local**, enabled by default). The window *arms* an ordinary session — it is
+not a separate enforcement path:
+
+- Each tick, if the wall clock is inside the active window and nothing is already locked,
+  the service **arms a session** whose `endTime` is the window's concrete end (an absolute
+  UTC instant) and freezes the denylist at that moment. From there it is indistinguishable
+  from a manual lock: **no early exit, frozen config, reboot-resume.** Disabling the
+  schedule mid-window therefore cannot cut the night short.
+- If a manual session is already running when the window opens, the window only **extends**
+  its end-time to cover the window — it never shortens a lock.
+- The window is expressed in **local** time and may **wrap midnight**; because it exceeds
+  the manual `MAX_SESSION_MINUTES` cap (8h > 6h), the scheduler writes state directly
+  rather than going through the capped manual-start path. The cap still guards *typed*
+  entry — it is a fat-finger guard, not a ceiling on deliberate schedules.
+
+**Anti-impulse change control (mirrors the lock itself).** The schedule lives in the
+SYSTEM-owned, ACL-locked data dir (`schedule.json`, Users read-only), so the interactive
+user cannot edit it directly. Changes go through the service, which applies one rule:
+*you can add enforcement now, but only remove it on a delay.*
+
+- **Enabling** a disabled schedule takes effect **immediately** (strictly more enforcement).
+- **Disabling, narrowing, or shifting** an enabled schedule is **staged** and only takes
+  effect after `SCHEDULE_CHANGE_DELAY_HOURS` (currently **24h**) — and never affects a
+  window already armed for that night. So you cannot switch the block off at 21:59 to dodge
+  tonight; the earliest a disable can bite is the *next* night, decided a day ahead.
+- Residual escapes are unchanged from §6 (elevated edit of the SYSTEM-owned file, Safe Mode,
+  second admin account) — deliberately high-friction.
+
 ---
 
 ## 5. Denylist (kill-on-launch targets)
@@ -199,8 +230,11 @@ oblivion-spellbreaker/
 
 - Add the **block log** after all? It's the cheapest path to a good denylist and you
   declined it; reconsider if gaps annoy you.
-- Should there be **scheduled recurring blocks** (e.g. 9–11am daily) in addition to
-  manual start? (Interview leaned manual fixed-timer; schedulable is a small add-on.)
+- ~~Should there be **scheduled recurring blocks** in addition to manual start?~~
+  **Done** — see §4.1. Ships as a nightly window (default 22:00–06:00, enabled), armed by
+  the service as an ordinary no-early-exit session, with a 24h anti-impulse delay on any
+  change that would weaken it. Remaining polish: an in-tray schedule *editor* (today the
+  schedule is viewable in the tray and settable via the `SCHED` pipe command).
 - **Max session cap is `360` minutes (6 hours)** (`MAX_SESSION_MINUTES = 360`), raised
   in source now that the tool is trusted. Requests above the cap are *rejected*, not
   clamped. Duration entry is deliberate (typed + confirmed, no remembered default).
