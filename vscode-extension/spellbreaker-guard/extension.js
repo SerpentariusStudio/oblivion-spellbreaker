@@ -4,9 +4,10 @@
 // VsCodeAllowedRoots are open during an active session: closes the whole window if its
 // workspace root is outside those roots, and closes individual tabs (e.g. opened via
 // Ctrl+P from elsewhere) that point outside them. Backed by a heartbeat file the
-// service-side VsCodeGuardWatchdog watches — if this extension stops pinging while a
-// session is active, the service kills the window as a fallback, so disabling this
-// extension mid-session doesn't cleanly escape it.
+// service-side VsCodeGuardWatchdog watches — if this extension stops pinging, the service
+// kills the window as a fallback, so disabling this extension doesn't cleanly escape it.
+// The ping runs unconditionally, session or not: it answers "is the guard loaded", not
+// "is it busy" — see activate().
 //
 // Paths and JSON shapes below mirror Spellbreaker.Core.Constants / SessionState.cs —
 // keep the two in sync if either changes.
@@ -70,8 +71,6 @@ async function enforce() {
   const roots = session.FrozenVsCodeAllowedRoots || [];
   if (roots.length === 0) return;
 
-  writeHeartbeat();
-
   const folders = vscode.workspace.workspaceFolders || [];
   const rootOutOfBounds = folders.some((f) => !isUnder(f.uri.fsPath, roots));
   if (rootOutOfBounds) {
@@ -94,6 +93,17 @@ async function enforce() {
 }
 
 function activate(context) {
+  // Liveness ping on its own timer, deliberately independent of enforce(). Two reasons, both
+  // of which cost VS Code windows before this was split out:
+  //   1. enforce() returns early when no session is active, so pinging from inside it let the
+  //      heartbeat rot while idle — it was then already stale the moment a session started.
+  //   2. enforce() awaits VS Code commands that can take a while; liveness must not queue
+  //      behind enforcement work.
+  // Mirrors the tray's separate heartbeat thread (Spellbreaker.Tray/GuardLoop.cs).
+  const heartbeat = setInterval(writeHeartbeat, TICK_MS);
+  context.subscriptions.push({ dispose: () => clearInterval(heartbeat) });
+  writeHeartbeat();
+
   const interval = setInterval(() => {
     enforce().catch(() => {});
   }, TICK_MS);

@@ -83,6 +83,11 @@ public static class TrayGuardWatchdog
         _lastAttemptUtc = DateTime.UtcNow;
         _consecutiveStale = 0; // the relaunch below is the response to this run of readings
 
+        // Record what was actually seen. Killing the tray on a misreading has been the
+        // recurring failure here, and "heartbeat lost" alone cannot distinguish a wrong path
+        // from an absent file from a genuinely silent guard.
+        Log.Write($"Tray guard read as stale — {Heartbeat.Describe(heartbeat)}");
+
         // A tray that is running but silent is wedged, not healthy — replace it rather than
         // adding a second one alongside. (The tray also refuses to start twice, so this is
         // belt and braces; between them, duplicate tray icons are not reachable.)

@@ -57,6 +57,10 @@ public static class VsCodeGuardWatchdog
             if (++_consecutiveStale < StaleReadsBeforeAction) return;
             _consecutiveStale = 0; // the kill below is the response to this run of readings
 
+            // Same reasoning as TrayGuardWatchdog: killing the user's editor on a misreading
+            // needs to leave evidence of what was actually read.
+            Log.Write($"VS Code guard read as stale — {Heartbeat.Describe(HeartbeatPath())}");
+
             foreach (var proc in codeProcesses)
             {
                 try { proc.Kill(entireProcessTree: true); }

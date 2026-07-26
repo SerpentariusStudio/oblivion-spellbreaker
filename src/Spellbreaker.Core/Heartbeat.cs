@@ -84,6 +84,30 @@ public static class Heartbeat
         }
     }
 
+    /// <summary>
+    /// One-line snapshot for logging, so a watchdog can record <i>why</i> it concluded a guard
+    /// was dead rather than leaving it to be inferred from timestamps afterwards. Distinguishes
+    /// the cases that look identical in the boolean: wrong path, absent file, unreadable file,
+    /// and a genuinely old ping. Never throws.
+    /// </summary>
+    public static string Describe(string? path)
+    {
+        if (path is null) return "path=<null>";
+        try
+        {
+            if (!File.Exists(path)) return $"path='{path}' exists=False";
+
+            var raw = File.ReadAllText(path).Trim();
+            return TryReadLastSeen(path, out var lastSeen)
+                ? $"path='{path}' age={(DateTime.UtcNow - lastSeen).TotalSeconds:F1}s content={raw}"
+                : $"path='{path}' unreadable content={raw}";
+        }
+        catch (Exception ex)
+        {
+            return $"path='{path}' error={ex.GetType().Name}: {ex.Message}";
+        }
+    }
+
     /// <summary>Reads the ping timestamp. False means "could not tell" — absent, locked,
     /// corrupt or undated — never "the guard is old".</summary>
     private static bool TryReadLastSeen(string path, out DateTime lastSeenUtc)
