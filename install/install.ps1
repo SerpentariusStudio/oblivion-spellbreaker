@@ -87,7 +87,21 @@ $sddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;C
 # 7. Tray autostart at logon (per-machine Run key, runs in the user's session).
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name $svc -Value "`"$trayExe`""
 
-# 8. Start it now.
+# 8. Deploy the VS Code guard extension (per-tab/per-window enforcement of
+#    VsCodeAllowedRoots — see EnforcerWorker/VsCodeGuardWatchdog for the service-side
+#    heartbeat backstop). Installed for whichever user is running this elevated prompt;
+#    on a single-user machine that's the same account that runs VS Code.
+$vscodeExtDir = Join-Path $env:USERPROFILE ".vscode\extensions\spellbreaker.guard-0.0.1"
+$extSource = Join-Path $repoRoot "vscode-extension\spellbreaker-guard"
+if (Test-Path $extSource) {
+    New-Item -ItemType Directory -Force -Path $vscodeExtDir | Out-Null
+    Copy-Item (Join-Path $extSource "*") $vscodeExtDir -Recurse -Force
+    Write-Host "VS Code guard extension installed to $vscodeExtDir — restart/reload VS Code once." -ForegroundColor Green
+} else {
+    Write-Host "VS Code guard extension source not found at $extSource — skipped." -ForegroundColor Yellow
+}
+
+# 9. Start it now.
 & sc.exe start $svc | Out-Null
 Start-Process $trayExe -ErrorAction SilentlyContinue
 

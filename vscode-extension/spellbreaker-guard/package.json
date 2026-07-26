@@ -1,0 +1,13 @@
+{
+  "name": "guard",
+  "displayName": "Spellbreaker Guard",
+  "description": "Closes VS Code windows/tabs outside the Spellbreaker-allowed project root during an active focus session.",
+  "version": "0.0.1",
+  "publisher": "spellbreaker",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js"
+}

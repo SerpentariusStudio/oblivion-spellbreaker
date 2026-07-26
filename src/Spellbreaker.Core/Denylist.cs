@@ -9,6 +9,19 @@ public sealed class Config
     /// <summary>Process image names (with or without .exe) to terminate during a session.</summary>
     public List<string> Denylist { get; set; } = new(DefaultDenylist);
 
+    /// <summary>
+    /// Folder roots VS Code is allowed to have open. Any window whose workspace root
+    /// falls outside these gets closed; any individual tab opened (e.g. via Ctrl+P) on a
+    /// file outside these gets closed on its own. See <see cref="PathRules"/>.
+    /// </summary>
+    public List<string> VsCodeAllowedRoots { get; set; } = new() { @"E:\Programs\songbird-tiny" };
+
+    /// <summary>
+    /// Folder roots File Explorer is allowed to browse. Any Explorer window pointed
+    /// elsewhere (including virtual views like "This PC"/"Quick access") gets closed.
+    /// </summary>
+    public List<string> ExplorerAllowedRoots { get; set; } = new() { @"E:\Programs\songbird-tiny" };
+
     public static readonly string[] DefaultDenylist =
     {
         // Browsers — web policy is "none during sessions".

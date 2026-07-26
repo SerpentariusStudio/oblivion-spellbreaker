@@ -39,6 +39,8 @@ public static class SessionManager
             DurationMinutes = minutes,
             // Freeze the denylist NOW; live config edits won't affect this session.
             FrozenDenylist = NormalizeAll(config.Denylist).ToList(),
+            FrozenVsCodeAllowedRoots = new List<string>(config.VsCodeAllowedRoots),
+            FrozenExplorerAllowedRoots = new List<string>(config.ExplorerAllowedRoots),
         };
         Store.SaveState(state);
         return new StartResult(true, $"Session started: {minutes} minute(s). No early exit.", state);

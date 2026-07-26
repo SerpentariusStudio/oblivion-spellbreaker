@@ -42,6 +42,7 @@ public partial class MainWindow : Window
         {
             IdlePanel.Visibility = Visibility.Collapsed;
             LockedPanel.Visibility = Visibility.Visible;
+            MinimizeButton.Visibility = Visibility.Visible;
             var text = FormatCountdown(state.Remaining);
             Countdown.Text = text;
             _tray.Text = $"Spellbreaker — locked {text}";
@@ -49,6 +50,7 @@ public partial class MainWindow : Window
         else
         {
             LockedPanel.Visibility = Visibility.Collapsed;
+            MinimizeButton.Visibility = Visibility.Collapsed;
             IdlePanel.Visibility = Visibility.Visible;
             SchedInfo.Text = DescribeSchedule();
             _tray.Text = "Spellbreaker — idle";
@@ -124,6 +126,18 @@ public partial class MainWindow : Window
         Hide();
         _tray.ShowBalloonTip(1500, "Spellbreaker",
             "Still running in the tray. Click the icon to reopen.", WinForms.ToolTipIcon.Info);
+    }
+
+    /// <summary>
+    /// Minimize-to-tray while locked. Distinct from <see cref="OnClosing"/>'s refusal to
+    /// close during a session — hiding the window has no bearing on enforcement, which
+    /// runs entirely in the service regardless of whether this countdown is visible.
+    /// </summary>
+    private void OnMinimizeClick(object sender, RoutedEventArgs e)
+    {
+        Hide();
+        _tray.ShowBalloonTip(1500, "Spellbreaker",
+            "Still locked in — click the tray icon to bring the countdown back.", WinForms.ToolTipIcon.Info);
     }
 
     private WinForms.NotifyIcon CreateTrayIcon()

@@ -24,6 +24,12 @@ public sealed class SessionState
     /// </summary>
     public List<string> FrozenDenylist { get; set; } = new();
 
+    /// <summary>Snapshot of <see cref="Config.VsCodeAllowedRoots"/> at session start.</summary>
+    public List<string> FrozenVsCodeAllowedRoots { get; set; } = new();
+
+    /// <summary>Snapshot of <see cref="Config.ExplorerAllowedRoots"/> at session start.</summary>
+    public List<string> FrozenExplorerAllowedRoots { get; set; } = new();
+
     [JsonIgnore]
     public TimeSpan Remaining =>
         EndUtc is { } end ? end - DateTime.UtcNow : TimeSpan.Zero;

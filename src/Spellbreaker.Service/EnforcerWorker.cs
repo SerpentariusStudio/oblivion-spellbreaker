@@ -74,6 +74,8 @@ public sealed class EnforcerWorker : BackgroundService
         }
 
         EnforceKills(state.FrozenDenylist);
+        ExplorerGuard.Enforce(state.FrozenExplorerAllowedRoots);
+        VsCodeGuardWatchdog.Enforce(state.FrozenVsCodeAllowedRoots);
     }
 
     /// <summary>
@@ -123,6 +125,8 @@ public sealed class EnforcerWorker : BackgroundService
             EndUtc = endUtc,
             DurationMinutes = Math.Max(1, (int)Math.Ceiling((endUtc - DateTime.UtcNow).TotalMinutes)),
             FrozenDenylist = SessionManager.NormalizeAll(config.Denylist).ToList(),
+            FrozenVsCodeAllowedRoots = new List<string>(config.VsCodeAllowedRoots),
+            FrozenExplorerAllowedRoots = new List<string>(config.ExplorerAllowedRoots),
         };
         Store.SaveState(armed);
         Log.Write($"Nightly schedule armed: locked until {endUtc.ToLocalTime():HH:mm} local, " +

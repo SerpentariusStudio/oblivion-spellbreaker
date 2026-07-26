@@ -35,6 +35,9 @@ Remove-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" 
 
 if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue }
 
+$vscodeExtDir = Join-Path $env:USERPROFILE ".vscode\extensions\spellbreaker.guard-0.0.1"
+if (Test-Path $vscodeExtDir) { Remove-Item $vscodeExtDir -Recurse -Force -ErrorAction SilentlyContinue }
+
 if (-not $KeepData) {
     Remove-Item "C:\ProgramData\Spellbreaker" -Recurse -Force -ErrorAction SilentlyContinue
 }

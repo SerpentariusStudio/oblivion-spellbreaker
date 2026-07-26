@@ -42,6 +42,15 @@
                 <TextBlock Text="no early exit" Foreground="#66FFFFFF"
                            FontSize="10" HorizontalAlignment="Center"/>
             </StackPanel>
+
+            <!-- Minimize-to-tray while locked. Purely cosmetic: enforcement lives in the
+                 service and keeps running whether this window is shown or hidden. -->
+            <Button x:Name="MinimizeButton" Content="&#x2013;" Click="OnMinimizeClick"
+                    Visibility="Collapsed"
+                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Width="22" Height="22" Padding="0" Margin="0,-4,-4,0"
+                    FontSize="14" FontWeight="Bold"
+                    Foreground="#88FFFFFF" Background="Transparent" BorderThickness="0"/>
         </Grid>
     </Border>
 </Window>
