@@ -22,7 +22,14 @@ public static class VsCodeGuardWatchdog
     /// <summary>How old a heartbeat may be (the extension pings ~every 1s) before it's stale.</summary>
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
 
+    /// <summary>Consecutive stale readings required before killing. Same reasoning as in
+    /// <see cref="TrayGuardWatchdog"/>: the extension republishes its heartbeat every second,
+    /// and a read landing in that replace window fails outright, so one reading is not
+    /// evidence that the guard is gone.</summary>
+    private const int StaleReadsBeforeAction = 3;
+
     private static DateTime? _firstSeenUtc;
+    private static int _consecutiveStale;
 
     public static void Enforce(IReadOnlyCollection<string> allowedRoots)
     {
@@ -34,6 +41,7 @@ public static class VsCodeGuardWatchdog
             if (codeProcesses.Length == 0)
             {
                 _firstSeenUtc = null; // nothing running — next launch gets a fresh grace period
+                _consecutiveStale = 0;
                 return;
             }
 
@@ -41,7 +49,13 @@ public static class VsCodeGuardWatchdog
             if (DateTime.UtcNow - _firstSeenUtc.Value < Grace)
                 return; // fresh launch — give the extension a chance to activate and ping once
 
-            if (Heartbeat.IsFresh(HeartbeatPath(), StaleAfter)) return;
+            if (Heartbeat.IsFresh(HeartbeatPath(), StaleAfter))
+            {
+                _consecutiveStale = 0;
+                return;
+            }
+            if (++_consecutiveStale < StaleReadsBeforeAction) return;
+            _consecutiveStale = 0; // the kill below is the response to this run of readings
 
             foreach (var proc in codeProcesses)
             {

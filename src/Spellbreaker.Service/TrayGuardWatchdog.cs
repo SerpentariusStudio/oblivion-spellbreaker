@@ -29,6 +29,16 @@ public static class TrayGuardWatchdog
     /// single-instance mutex before starting the replacement.</summary>
     private const int KillTimeoutMs = 5000;
 
+    /// <summary>
+    /// Consecutive stale readings required before believing the tray is gone. A single
+    /// reading is not evidence: the tray republishes its heartbeat every couple of seconds
+    /// and a read landing in that replace window fails outright, which measured at ~1% of
+    /// reads — easily often enough, at a 500ms poll, to kill a perfectly healthy tray within
+    /// seconds. Three in a row costs ~1.5s of detection latency and makes a false positive
+    /// require three independent ~1% events back to back.
+    /// </summary>
+    private const int StaleReadsBeforeAction = 3;
+
     /// <summary>Minimum gap between relaunch attempts.</summary>
     private static readonly TimeSpan RelaunchCooldown = TimeSpan.FromSeconds(15);
 
@@ -40,6 +50,7 @@ public static class TrayGuardWatchdog
     private static DateTime _lastAttemptUtc = DateTime.MinValue;
     private static string? _knownUser;
     private static DateTime _userSeenUtc;
+    private static int _consecutiveStale;
 
     public static void Enforce(IReadOnlyCollection<string> explorerAllowedRoots)
     {
@@ -61,10 +72,16 @@ public static class TrayGuardWatchdog
         if (DateTime.UtcNow - _userSeenUtc < LogonGrace) return;
 
         var heartbeat = Path.Combine(Constants.UserDataDirFor(user), Constants.TrayHeartbeatFileName);
-        if (Heartbeat.IsFresh(heartbeat, StaleAfter)) return;
+        if (Heartbeat.IsFresh(heartbeat, StaleAfter))
+        {
+            _consecutiveStale = 0;
+            return;
+        }
+        if (++_consecutiveStale < StaleReadsBeforeAction) return;
 
         if (DateTime.UtcNow - _lastAttemptUtc < RelaunchCooldown) return;
         _lastAttemptUtc = DateTime.UtcNow;
+        _consecutiveStale = 0; // the relaunch below is the response to this run of readings
 
         // A tray that is running but silent is wedged, not healthy — replace it rather than
         // adding a second one alongside. (The tray also refuses to start twice, so this is

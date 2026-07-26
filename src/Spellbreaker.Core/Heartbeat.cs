@@ -47,26 +47,61 @@ public static class Heartbeat
         }
     }
 
+    /// <summary>Retries for a read that failed outright, to ride out the writer's replace
+    /// window. Cheap: only a genuinely absent heartbeat pays the full cost.</summary>
+    private const int ReadRetries = 3;
+
+    private const int ReadRetryDelayMs = 25;
+
     /// <summary>
     /// True if <paramref name="path"/> holds a ping newer than <paramref name="maxAge"/>.
     /// Missing, unreadable, corrupt, and undated files all count as stale — the watchdog
     /// must fail towards enforcement, never away from it.
+    ///
+    /// <para>A read that <i>fails</i> is not the same as a ping that is <i>old</i>, and this
+    /// distinction is load-bearing. <see cref="Write"/> replaces the file every couple of
+    /// seconds, and during that replacement a concurrent open briefly fails — the file is
+    /// momentarily absent or locked. Measured at roughly 1% of reads while a guard was
+    /// pinging perfectly, which was enough to make the service kill and relaunch a healthy
+    /// tray every few seconds. So a failed read is retried rather than believed; only a
+    /// timestamp that is genuinely old, or a file that stays unreadable, counts as stale.</para>
+    ///
+    /// <para>Callers should <b>also</b> require several consecutive stale results before
+    /// acting — see the watchdogs. Retrying here narrows the window; debouncing there is what
+    /// closes it.</para>
     /// </summary>
     public static bool IsFresh(string? path, TimeSpan maxAge)
     {
+        if (path is null) return false;
+
+        for (var attempt = 0; ; attempt++)
+        {
+            if (TryReadLastSeen(path, out var lastSeen))
+                return DateTime.UtcNow - lastSeen < maxAge;
+
+            if (attempt >= ReadRetries) return false;
+            Thread.Sleep(ReadRetryDelayMs);
+        }
+    }
+
+    /// <summary>Reads the ping timestamp. False means "could not tell" — absent, locked,
+    /// corrupt or undated — never "the guard is old".</summary>
+    private static bool TryReadLastSeen(string path, out DateTime lastSeenUtc)
+    {
+        lastSeenUtc = default;
         try
         {
-            if (path is null || !File.Exists(path)) return false;
+            if (!File.Exists(path)) return false;
 
             var payload = JsonSerializer.Deserialize<Payload>(File.ReadAllText(path), ReadOptions);
             if (payload?.LastSeenUtc is not { } lastSeen) return false;
 
             // A JS-written "...Z" deserializes as Utc, but a value without an offset comes
-            // back Unspecified — normalize so the comparison below can't drift by a timezone.
-            if (lastSeen.Kind != DateTimeKind.Utc)
-                lastSeen = DateTime.SpecifyKind(lastSeen, DateTimeKind.Utc);
-
-            return DateTime.UtcNow - lastSeen < maxAge;
+            // back Unspecified — normalize so the comparison above can't drift by a timezone.
+            lastSeenUtc = lastSeen.Kind == DateTimeKind.Utc
+                ? lastSeen
+                : DateTime.SpecifyKind(lastSeen, DateTimeKind.Utc);
+            return true;
         }
         catch
         {
