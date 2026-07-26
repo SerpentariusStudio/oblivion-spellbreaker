@@ -25,6 +25,10 @@ public static class TrayGuardWatchdog
     /// <summary>How old a ping may be (the tray pings every 2s) before it's stale.</summary>
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long to wait for a killed tray to actually exit and drop its
+    /// single-instance mutex before starting the replacement.</summary>
+    private const int KillTimeoutMs = 5000;
+
     /// <summary>Minimum gap between relaunch attempts.</summary>
     private static readonly TimeSpan RelaunchCooldown = TimeSpan.FromSeconds(15);
 
@@ -70,7 +74,16 @@ public static class TrayGuardWatchdog
         {
             foreach (var p in stragglers)
             {
-                try { p.Kill(); } catch { /* already gone, or not ours to kill */ }
+                try
+                {
+                    p.Kill();
+                    // Wait for it to actually die. Kill only requests termination, and the
+                    // replacement below refuses to start while another tray still holds the
+                    // single-instance mutex — launching into a half-dead process means the new
+                    // tray exits on startup, nothing pings, and we come straight back here.
+                    p.WaitForExit(KillTimeoutMs);
+                }
+                catch { /* already gone, or not ours to kill */ }
             }
             if (stragglers.Length > 0)
                 Log.Write($"Tray guard stopped pinging while still running — killed {stragglers.Length} wedged instance(s).");
