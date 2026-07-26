@@ -122,7 +122,16 @@ internal static class InteractiveSession
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
 
-    [DllImport("wtsapi32.dll", SetLastError = true)]
+    /// <summary>
+    /// <c>CharSet.Unicode</c> is load-bearing, not decoration. Without it the marshaller
+    /// defaults to ANSI and binds <c>WTSQuerySessionInformationA</c>, which writes single-byte
+    /// text — and <see cref="UserName"/> reads the buffer back with
+    /// <see cref="Marshal.PtrToStringUni"/>. "Admin" then came back as "摁業n" (the bytes
+    /// <c>41 64</c>, <c>6D 69</c>, <c>6E 00</c> reinterpreted as UTF-16), so every path built
+    /// from the username pointed at a directory that does not exist. Both guards read their
+    /// heartbeat as permanently missing and killed a healthy tray and VS Code on every session.
+    /// </summary>
+    [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool WTSQuerySessionInformation(
         IntPtr hServer, uint sessionId, int wtsInfoClass, out IntPtr ppBuffer, out uint pBytesReturned);
 
