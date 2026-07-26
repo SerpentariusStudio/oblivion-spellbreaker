@@ -33,8 +33,11 @@ public static class Heartbeat
             var json = JsonSerializer.Serialize(new Payload { LastSeenUtc = DateTime.UtcNow });
 
             // Atomic, like Store.AtomicWrite — a watchdog reading mid-write would otherwise
-            // see a truncated file and treat a live guard as dead.
-            var tmp = path + ".tmp";
+            // see a truncated file and treat a live guard as dead. The temp name is
+            // per-process: should two writers ever overlap, a shared temp path makes both
+            // writes fail, which reads as a dead guard and is precisely the false alarm this
+            // file exists to rule out.
+            var tmp = $"{path}.{Environment.ProcessId}.tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, path, overwrite: true);
         }

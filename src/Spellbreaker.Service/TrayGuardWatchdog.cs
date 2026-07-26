@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Spellbreaker.Core;
 
 namespace Spellbreaker.Service;
@@ -13,17 +14,28 @@ namespace Spellbreaker.Service;
 /// <para>Same shape as <see cref="VsCodeGuardWatchdog"/> — a stale heartbeat means the guard
 /// is gone — but the remedy is a relaunch instead of a kill, since here the guard's absence
 /// is the problem rather than its subject.</para>
+///
+/// <para><b>Restraint is the point.</b> This is the one component that <i>creates</i>
+/// processes on a timer, so a false "it's dead" reading doesn't just fail to enforce, it
+/// spawns duplicate trays every cooldown for as long as the misreading lasts. Every gate
+/// below exists to make sure a relaunch only happens when the tray is genuinely gone.</para>
 /// </summary>
 public static class TrayGuardWatchdog
 {
-    /// <summary>How old a ping may be (the tray writes one per poll tick) before it's stale.</summary>
+    /// <summary>How old a ping may be (the tray pings every 2s) before it's stale.</summary>
     private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
 
-    /// <summary>Minimum gap between relaunch attempts. Doubles as the new tray's grace
-    /// period: it pings within a tick of starting, long before this elapses.</summary>
+    /// <summary>Minimum gap between relaunch attempts.</summary>
     private static readonly TimeSpan RelaunchCooldown = TimeSpan.FromSeconds(15);
 
+    /// <summary>Quiet period after a user first appears, covering the gap between logon and
+    /// the Run key getting the tray up. Without it, a session resumed across a reboot would
+    /// relaunch a tray that was already seconds away from starting on its own.</summary>
+    private static readonly TimeSpan LogonGrace = TimeSpan.FromSeconds(30);
+
     private static DateTime _lastAttemptUtc = DateTime.MinValue;
+    private static string? _knownUser;
+    private static DateTime _userSeenUtc;
 
     public static void Enforce(IReadOnlyCollection<string> explorerAllowedRoots)
     {
@@ -31,13 +43,42 @@ public static class TrayGuardWatchdog
 
         // Nobody logged in means no desktop and no Explorer windows — nothing to guard, and
         // a launch would fail anyway. Stay quiet rather than retrying all night.
-        if (InteractiveSession.UserName() is not { } user) return;
+        if (InteractiveSession.UserName() is not { } user)
+        {
+            _knownUser = null;
+            return;
+        }
+
+        if (_knownUser != user)
+        {
+            _knownUser = user;
+            _userSeenUtc = DateTime.UtcNow;
+        }
+        if (DateTime.UtcNow - _userSeenUtc < LogonGrace) return;
 
         var heartbeat = Path.Combine(Constants.UserDataDirFor(user), Constants.TrayHeartbeatFileName);
         if (Heartbeat.IsFresh(heartbeat, StaleAfter)) return;
 
         if (DateTime.UtcNow - _lastAttemptUtc < RelaunchCooldown) return;
         _lastAttemptUtc = DateTime.UtcNow;
+
+        // A tray that is running but silent is wedged, not healthy — replace it rather than
+        // adding a second one alongside. (The tray also refuses to start twice, so this is
+        // belt and braces; between them, duplicate tray icons are not reachable.)
+        var stragglers = Process.GetProcessesByName("Spellbreaker.Tray");
+        try
+        {
+            foreach (var p in stragglers)
+            {
+                try { p.Kill(); } catch { /* already gone, or not ours to kill */ }
+            }
+            if (stragglers.Length > 0)
+                Log.Write($"Tray guard stopped pinging while still running — killed {stragglers.Length} wedged instance(s).");
+        }
+        finally
+        {
+            foreach (var p in stragglers) p.Dispose();
+        }
 
         var exe = Path.Combine(AppContext.BaseDirectory, "Spellbreaker.Tray.exe");
         if (!File.Exists(exe))

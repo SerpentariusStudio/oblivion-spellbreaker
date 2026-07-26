@@ -22,6 +22,11 @@ namespace Spellbreaker.Tray;
 /// </summary>
 internal static class GuardLoop
 {
+    /// <summary>How often to ping. Decoupled from the (much faster) enforcement tick so the
+    /// always-on heartbeat isn't rewriting a file twice a second for the life of the machine;
+    /// still well inside the watchdog's staleness threshold.</summary>
+    private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(2);
+
     /// <summary>Don't repeat an identical audit line more often than this. A window that
     /// refuses to close would otherwise emit one log entry per tick, forever.</summary>
     private static readonly TimeSpan LogRepeatWindow = TimeSpan.FromSeconds(10);
@@ -44,18 +49,28 @@ internal static class GuardLoop
 
     private static void Run()
     {
+        var lastPing = DateTime.MinValue;
+
         while (true)
         {
             try
             {
+                // Ping whether or not a session is running. The heartbeat answers "is the
+                // tray alive", not "is it busy" — if it were written only during a session
+                // it would always be stale at the moment one started, and the watchdog would
+                // relaunch a perfectly healthy tray every single time.
+                //
+                // Ping first, too: enforcement below can block on COM, and going quiet while
+                // wedged is exactly the case the watchdog exists to catch.
+                if (DateTime.UtcNow - lastPing >= PingInterval)
+                {
+                    Heartbeat.Write(HeartbeatPath);
+                    lastPing = DateTime.UtcNow;
+                }
+
                 var state = Store.LoadState();
                 if (state is { Active: true } && !state.Expired)
-                {
-                    // Ping first: enforcement below can block on COM, and going quiet while
-                    // wedged is exactly the case the watchdog exists to catch.
-                    Heartbeat.Write(HeartbeatPath);
                     ExplorerGuard.Enforce(state.FrozenExplorerAllowedRoots, Audit);
-                }
             }
             catch
             {
