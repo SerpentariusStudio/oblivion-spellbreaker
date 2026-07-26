@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
     Spellbreaker installer. Run from an ELEVATED PowerShell prompt.
 
@@ -9,6 +9,11 @@
     This is the "soft friction" model from SPEC.md §6: stopping/removing the lock requires
     UAC elevation (and, ultimately, Safe Mode) — deliberately above the 20-minute impulse,
     not NSA-proof.
+
+    KEEP THIS FILE SAVED AS UTF-8 *WITH BOM*. Windows PowerShell 5.1 reads a BOM-less .ps1
+    as ANSI, which turns the em dashes below into "â€”" — and that trailing byte decodes to
+    a curly quote, which PowerShell honours as a string terminator. The Write-Host strings
+    in step 8 then end early and the rest of the block leaks out as literal output.
 #>
 param(
     [string]$InstallDir = "C:\Program Files\Spellbreaker",
