@@ -44,4 +44,27 @@ public static class Constants
     public static string ScheduleFile => Path.Combine(DataDir, "schedule.json");
 
     public static string LogFile => Path.Combine(DataDir, "spellbreaker.log");
+
+    // ---- Per-user data (heartbeats) -------------------------------------------------
+    //
+    // The in-session guards (tray, VS Code extension) must write a liveness ping somewhere,
+    // and DataDir is read-only for Users by design — so pings live under the interactive
+    // user's own profile instead. The service, being SYSTEM, has no LOCALAPPDATA of its own
+    // and resolves the path by user name via UserDataDirFor.
+
+    /// <summary>This process's own per-user data dir. For user-session processes only.</summary>
+    public static string UserDataDir =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            AppName);
+
+    /// <summary>The per-user data dir of a named interactive user, resolved from SYSTEM.</summary>
+    public static string UserDataDirFor(string userName) =>
+        Path.Combine(@"C:\Users", userName, "AppData", "Local", AppName);
+
+    /// <summary>Liveness ping from <c>Spellbreaker.Tray</c>, which runs the Explorer guard.</summary>
+    public const string TrayHeartbeatFileName = "tray-heartbeat.json";
+
+    /// <summary>Liveness ping from the VS Code guard extension.</summary>
+    public const string VsCodeHeartbeatFileName = "vscode-heartbeat.json";
 }

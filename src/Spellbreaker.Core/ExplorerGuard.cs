@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Spellbreaker.Core;
 
-namespace Spellbreaker.Service;
+namespace Spellbreaker.Core;
 
 /// <summary>
 /// Closes any File Explorer window not browsing an allowed folder (or a subfolder of
@@ -10,13 +9,25 @@ namespace Spellbreaker.Service;
 /// folder path — unlike the window title, which Explorer often leaves ambiguous or
 /// without a path at all. Reactive, like the rest of the enforcer: a window can be
 /// visible for up to one poll tick before it closes.
+///
+/// <para><b>Must run in the interactive user's session</b> — hence it lives here in Core
+/// and is driven by <c>Spellbreaker.Tray</c>, not by the service. <c>Shell.Application</c>
+/// resolves its window collection from the Running Object Table of the <i>caller's own</i>
+/// session, and Explorer registers in the user's. A LocalSystem service sits in session 0,
+/// so it gets a perfectly valid COM object back and an unconditionally empty collection:
+/// the guard appears to run and silently enforces nothing. Session 0 has no route to the
+/// user's shell — <c>EnumWindows</c> on <c>CabinetWClass</c> fails the same way, since
+/// window enumeration is likewise per-window-station. The service's role is instead to
+/// keep the tray alive (see <c>TrayGuardWatchdog</c>).</para>
 /// </summary>
 public static class ExplorerGuard
 {
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
-    public static void Enforce(IReadOnlyCollection<string> allowedRoots)
+    /// <param name="log">Audit sink. The tray has no write access to the SYSTEM-owned log,
+    /// so it relays through the service's control pipe.</param>
+    public static void Enforce(IReadOnlyCollection<string> allowedRoots, Action<string>? log = null)
     {
         if (allowedRoots.Count == 0) return;
 
@@ -60,7 +71,7 @@ public static class ExplorerGuard
                 try
                 {
                     window.Quit(); // closes only this one Explorer window
-                    Log.Write($"Explorer window closed (path: '{path ?? "(virtual folder)"}').");
+                    log?.Invoke($"Explorer window closed (path: '{path ?? "(virtual folder)"}').");
                 }
                 catch
                 {

@@ -74,7 +74,12 @@ public sealed class EnforcerWorker : BackgroundService
         }
 
         EnforceKills(state.FrozenDenylist);
-        ExplorerGuard.Enforce(state.FrozenExplorerAllowedRoots);
+
+        // Note the asymmetry: the folder restrictions are enforced by guards inside the
+        // user's session (the tray for Explorer, the extension for VS Code), because
+        // session 0 has no access to the desktop. All the service does here is make sure
+        // those guards are still running.
+        TrayGuardWatchdog.Enforce(state.FrozenExplorerAllowedRoots);
         VsCodeGuardWatchdog.Enforce(state.FrozenVsCodeAllowedRoots);
     }
 

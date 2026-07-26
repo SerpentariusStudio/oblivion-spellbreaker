@@ -1,6 +1,5 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Text.Json;
+using Spellbreaker.Core;
 
 namespace Spellbreaker.Service;
 
@@ -18,10 +17,10 @@ public static class VsCodeGuardWatchdog
 {
     /// <summary>Grace period after Code.exe first appears before a heartbeat is required, to
     /// cover normal extension-activation latency on a fresh launch.</summary>
-    private const int GraceSeconds = 20;
+    private static readonly TimeSpan Grace = TimeSpan.FromSeconds(20);
 
     /// <summary>How old a heartbeat may be (the extension pings ~every 1s) before it's stale.</summary>
-    private const int StaleAfterSeconds = 10;
+    private static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(10);
 
     private static DateTime? _firstSeenUtc;
 
@@ -39,10 +38,10 @@ public static class VsCodeGuardWatchdog
             }
 
             _firstSeenUtc ??= DateTime.UtcNow;
-            if (DateTime.UtcNow - _firstSeenUtc.Value < TimeSpan.FromSeconds(GraceSeconds))
+            if (DateTime.UtcNow - _firstSeenUtc.Value < Grace)
                 return; // fresh launch — give the extension a chance to activate and ping once
 
-            if (IsHeartbeatFresh()) return;
+            if (Heartbeat.IsFresh(HeartbeatPath(), StaleAfter)) return;
 
             foreach (var proc in codeProcesses)
             {
@@ -58,73 +57,16 @@ public static class VsCodeGuardWatchdog
         }
     }
 
-    private static bool IsHeartbeatFresh()
-    {
-        try
-        {
-            var path = HeartbeatPath();
-            if (path is null || !File.Exists(path)) return false;
-
-            var heartbeat = JsonSerializer.Deserialize<Heartbeat>(File.ReadAllText(path));
-            if (heartbeat?.LastSeenUtc is not { } lastSeen) return false;
-
-            return DateTime.UtcNow - lastSeen < TimeSpan.FromSeconds(StaleAfterSeconds);
-        }
-        catch
-        {
-            return false; // unreadable/corrupt — treated as stale, same as a missing file
-        }
-    }
-
     /// <summary>
     /// The heartbeat lives under the interactive user's own profile (user-writable, unlike
-    /// the SYSTEM-owned data dir) — resolved via the active console session, which is the
-    /// standard way for a SYSTEM service to find "the logged-in user" on a single-user
-    /// machine. Returns null if there's no console session to resolve.
+    /// the SYSTEM-owned data dir). Null when nobody is logged in — treated as stale, but
+    /// harmlessly so, since with no session there is no VS Code window either.
     /// </summary>
     private static string? HeartbeatPath()
     {
-        var user = GetActiveConsoleUserName();
-        return string.IsNullOrEmpty(user)
+        var user = InteractiveSession.UserName();
+        return user is null
             ? null
-            : Path.Combine(@"C:\Users", user, "AppData", "Local", "Spellbreaker", "vscode-heartbeat.json");
-    }
-
-    private sealed class Heartbeat
-    {
-        public DateTime? LastSeenUtc { get; set; }
-    }
-
-    // ---- WTS interop: resolve the interactive (console) user's name -------------------
-
-    private const int WtsUserNameClass = 5; // WTS_INFO_CLASS.WTSUserName
-
-    [DllImport("kernel32.dll")]
-    private static extern uint WTSGetActiveConsoleSessionId();
-
-    [DllImport("wtsapi32.dll", SetLastError = true)]
-    private static extern bool WTSQuerySessionInformation(
-        IntPtr hServer, uint sessionId, int wtsInfoClass, out IntPtr ppBuffer, out uint pBytesReturned);
-
-    [DllImport("wtsapi32.dll")]
-    private static extern void WTSFreeMemory(IntPtr pMemory);
-
-    private static string? GetActiveConsoleUserName()
-    {
-        var sessionId = WTSGetActiveConsoleSessionId();
-        if (sessionId == 0xFFFFFFFF) return null; // no one logged into the console right now
-
-        if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, WtsUserNameClass, out var buffer, out _))
-            return null;
-
-        try
-        {
-            var name = Marshal.PtrToStringUni(buffer);
-            return string.IsNullOrEmpty(name) ? null : name;
-        }
-        finally
-        {
-            WTSFreeMemory(buffer);
-        }
+            : Path.Combine(Constants.UserDataDirFor(user), Constants.VsCodeHeartbeatFileName);
     }
 }

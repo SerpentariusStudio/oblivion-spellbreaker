@@ -40,6 +40,9 @@ if (Test-Path $vscodeExtDir) { Remove-Item $vscodeExtDir -Recurse -Force -ErrorA
 
 if (-not $KeepData) {
     Remove-Item "C:\ProgramData\Spellbreaker" -Recurse -Force -ErrorAction SilentlyContinue
+    # Guard heartbeats live in the user profile, not ProgramData — the in-session guards
+    # run unelevated and can't write to the SYSTEM-owned data dir.
+    Remove-Item (Join-Path $env:LOCALAPPDATA "Spellbreaker") -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host "Uninstalled." -ForegroundColor Green

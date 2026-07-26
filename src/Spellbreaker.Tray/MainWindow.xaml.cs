@@ -25,6 +25,11 @@ public partial class MainWindow : Window
         _timer.Tick += (_, _) => Refresh();
         _timer.Start();
         Refresh();
+
+        // The Explorer guard has to run from the user's session; see GuardLoop. It keeps
+        // running whether or not this window is visible, and is not stopped by TryExit —
+        // the process going away is what the service's watchdog reacts to.
+        GuardLoop.Start();
     }
 
     // ---- state reflection ----------------------------------------------------------

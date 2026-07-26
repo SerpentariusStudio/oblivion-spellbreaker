@@ -18,6 +18,7 @@ namespace Spellbreaker.Service;
 ///   "STATUS"            -&gt;  "ACTIVE &lt;secondsRemaining&gt;"  |  "IDLE"
 ///   "SCHED"             -&gt;  human-readable active (and any pending) schedule
 ///   "SCHED SET on HH:mm HH:mm" | "SCHED SET off"  -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "LOG &lt;text&gt;"        -&gt;  "OK"   (audit relay from the tray's in-session guards)
 ///
 /// Note: there is deliberately no STOP, and no way to <i>weaken</i> the schedule without the
 /// built-in delay — the service applies <see cref="ScheduleManager"/>'s rules, not the UI.
@@ -97,6 +98,17 @@ public sealed class ControlPipeServer : BackgroundService
             return DispatchSchedule(command);
 
         var parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+
+        // The tray's in-session guards run unelevated and cannot append to the SYSTEM-owned
+        // log, so they relay audit lines here. Tagged as relayed: unlike everything else in
+        // the log this text originates outside the service, and nothing acts on it.
+        if (parts.Length == 2 && parts[0].Equals("LOG", StringComparison.OrdinalIgnoreCase))
+        {
+            var text = parts[1].Length > 300 ? parts[1][..300] : parts[1];
+            Log.Write("[tray] " + text);
+            return "OK";
+        }
+
         if (parts.Length == 2 && parts[0].Equals("START", StringComparison.OrdinalIgnoreCase))
         {
             if (!int.TryParse(parts[1], out var minutes))

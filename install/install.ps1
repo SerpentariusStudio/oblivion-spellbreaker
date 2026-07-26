@@ -84,7 +84,10 @@ New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $sddl = "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"
 & sc.exe sdset $svc $sddl | Out-Null
 
-# 7. Tray autostart at logon (per-machine Run key, runs in the user's session).
+# 7. Tray autostart at logon (per-machine Run key, runs in the user's session). This is
+#    not just the countdown UI: the tray also hosts the Explorer guard, which cannot live
+#    in the service because session 0 has no access to the user's shell. TrayGuardWatchdog
+#    relaunches it during a session if it stops pinging.
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" -Name $svc -Value "`"$trayExe`""
 
 # 8. Deploy the VS Code guard extension (per-tab/per-window enforcement of
