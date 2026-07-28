@@ -7,7 +7,7 @@ namespace Spellbreaker.Core;
 public sealed class Config
 {
     /// <summary>The folder always allowed, even if no extra root has been picked.</summary>
-    public const string DefaultAllowedRoot = @"E:\Programs\songbird-tiny";
+    public const string DefaultAllowedRoot = @"E:\Programs\oblivion-varla-from-laptop\riemann";
 
     /// <summary>Process image names (with or without .exe) to terminate during a session.</summary>
     public List<string> Denylist { get; set; } = new(DefaultDenylist);
