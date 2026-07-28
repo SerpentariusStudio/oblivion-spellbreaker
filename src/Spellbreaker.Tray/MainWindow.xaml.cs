@@ -87,11 +87,12 @@ public partial class MainWindow : Window
     private static string DescribeRoots()
     {
         var config = Store.LoadConfig();
+        var defaultName = Path.GetFileName(Config.DefaultAllowedRoot.TrimEnd('\\'));
         var extra = config.VsCodeAllowedRoots.FirstOrDefault(r =>
             !string.Equals(r, Config.DefaultAllowedRoot, StringComparison.OrdinalIgnoreCase));
         return extra is null
-            ? "Whitelist: songbird-tiny only"
-            : $"Whitelist: songbird-tiny + {Path.GetFileName(extra.TrimEnd('\\'))}";
+            ? $"Whitelist: {defaultName} only"
+            : $"Whitelist: {defaultName} + {Path.GetFileName(extra.TrimEnd('\\'))}";
     }
 
     private void OnPickFolderClick(object sender, RoutedEventArgs e)
