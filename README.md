@@ -86,6 +86,12 @@ schedule; a built-in editor is the one remaining piece.)
   intentionally a source constant with no runtime setting — recompile to change it.
 - **Denylist** lives in `C:\ProgramData\Spellbreaker\config.json` and is editable **only
   while idle**; it is frozen for the duration of each session.
+- **VS Code / Explorer whitelist** defaults to one folder (`songbird-tiny`). The tray's idle
+  panel has an "Add folder…" button that opens a folder picker and applies it immediately
+  (no anti-impulse delay — this is a one-time setup convenience, not something to resist).
+  Picking a new folder replaces the previous extra one; the default folder is always kept.
+  Under the hood it sends `ROOT SET <path>` over the control pipe, rejected with an error if
+  a session is currently active.
 
 ## The honest limits (by design)
 

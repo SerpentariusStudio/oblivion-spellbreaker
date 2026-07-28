@@ -6,6 +6,9 @@ namespace Spellbreaker.Core;
 /// </summary>
 public sealed class Config
 {
+    /// <summary>The folder always allowed, even if no extra root has been picked.</summary>
+    public const string DefaultAllowedRoot = @"E:\Programs\songbird-tiny";
+
     /// <summary>Process image names (with or without .exe) to terminate during a session.</summary>
     public List<string> Denylist { get; set; } = new(DefaultDenylist);
 
@@ -14,13 +17,13 @@ public sealed class Config
     /// falls outside these gets closed; any individual tab opened (e.g. via Ctrl+P) on a
     /// file outside these gets closed on its own. See <see cref="PathRules"/>.
     /// </summary>
-    public List<string> VsCodeAllowedRoots { get; set; } = new() { @"E:\Programs\songbird-tiny" };
+    public List<string> VsCodeAllowedRoots { get; set; } = new() { DefaultAllowedRoot };
 
     /// <summary>
     /// Folder roots File Explorer is allowed to browse. Any Explorer window pointed
     /// elsewhere (including virtual views like "This PC"/"Quick access") gets closed.
     /// </summary>
-    public List<string> ExplorerAllowedRoots { get; set; } = new() { @"E:\Programs\songbird-tiny" };
+    public List<string> ExplorerAllowedRoots { get; set; } = new() { DefaultAllowedRoot };
 
     public static readonly string[] DefaultDenylist =
     {

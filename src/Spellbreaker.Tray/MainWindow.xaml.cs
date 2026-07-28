@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
@@ -58,6 +60,7 @@ public partial class MainWindow : Window
             MinimizeButton.Visibility = Visibility.Collapsed;
             IdlePanel.Visibility = Visibility.Visible;
             SchedInfo.Text = DescribeSchedule();
+            RootsInfo.Text = DescribeRoots();
             _tray.Text = "Spellbreaker — idle";
         }
     }
@@ -78,6 +81,35 @@ public partial class MainWindow : Window
         if (sched.HasPending)
             line += $"\n(change to '{sched.Pending}' at {sched.PendingEffectiveUtc!.Value.ToLocalTime():MMM d HH:mm})";
         return line;
+    }
+
+    /// <summary>Read-only view of the current whitelist for the idle panel.</summary>
+    private static string DescribeRoots()
+    {
+        var config = Store.LoadConfig();
+        var extra = config.VsCodeAllowedRoots.FirstOrDefault(r =>
+            !string.Equals(r, Config.DefaultAllowedRoot, StringComparison.OrdinalIgnoreCase));
+        return extra is null
+            ? "Whitelist: songbird-tiny only"
+            : $"Whitelist: songbird-tiny + {Path.GetFileName(extra.TrimEnd('\\'))}";
+    }
+
+    private void OnPickFolderClick(object sender, RoutedEventArgs e)
+    {
+        StatusText.Text = "";
+
+        using var dlg = new WinForms.FolderBrowserDialog
+        {
+            Description = "Pick an extra folder to allow in VS Code / Explorer",
+            UseDescriptionForTitle = true,
+        };
+        if (dlg.ShowDialog() != WinForms.DialogResult.OK) return;
+
+        var response = PipeClient.Send($"ROOT SET {dlg.SelectedPath}");
+        StatusText.Text = response.StartsWith("OK", StringComparison.OrdinalIgnoreCase)
+            ? ""
+            : (response.Length > 4 ? response[4..] : response);
+        Refresh();
     }
 
     // ---- start a session -----------------------------------------------------------

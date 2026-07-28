@@ -18,6 +18,7 @@ namespace Spellbreaker.Service;
 ///   "STATUS"            -&gt;  "ACTIVE &lt;secondsRemaining&gt;"  |  "IDLE"
 ///   "SCHED"             -&gt;  human-readable active (and any pending) schedule
 ///   "SCHED SET on HH:mm HH:mm" | "SCHED SET off"  -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "ROOT SET &lt;folder path&gt;" -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
 ///   "LOG &lt;text&gt;"        -&gt;  "OK"   (audit relay from the tray's in-session guards)
 ///
 /// Note: there is deliberately no STOP, and no way to <i>weaken</i> the schedule without the
@@ -97,6 +98,10 @@ public sealed class ControlPipeServer : BackgroundService
         if (command.StartsWith("SCHED", StringComparison.OrdinalIgnoreCase))
             return DispatchSchedule(command);
 
+        // Handled before the generic split below since a folder path can contain spaces.
+        if (command.StartsWith("ROOT ", StringComparison.OrdinalIgnoreCase))
+            return DispatchRoot(command);
+
         var parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
 
         // The tray's in-session guards run unelevated and cannot append to the SYSTEM-owned
@@ -165,6 +170,18 @@ public sealed class ControlPipeServer : BackgroundService
         var result = ScheduleManager.Request(schedule, desired, DateTime.UtcNow);
         if (result.Ok) Store.SaveSchedule(schedule);
         Log.Write($"SCHED SET {desired} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
+        return (result.Ok ? "OK " : "ERR ") + result.Message;
+    }
+
+    private static string DispatchRoot(string command)
+    {
+        // Split into at most 3 tokens so the folder path keeps any internal spaces.
+        var tokens = command.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length != 3 || !tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
+            return "ERR Usage: ROOT SET <folder path>";
+
+        var result = RootsManager.SetExtraRoot(tokens[2].Trim());
+        Log.Write($"ROOT SET {tokens[2]} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
         return (result.Ok ? "OK " : "ERR ") + result.Message;
     }
 

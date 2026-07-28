@@ -31,6 +31,13 @@
                 <TextBlock x:Name="SchedInfo" Foreground="#7799B6FF"
                            FontSize="10" TextWrapping="Wrap"
                            HorizontalAlignment="Center" Margin="0,8,0,0"/>
+                <TextBlock x:Name="RootsInfo" Foreground="#7799B6FF"
+                           FontSize="10" TextWrapping="Wrap"
+                           HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                <Button x:Name="PickFolderButton" Content="Add folder…"
+                        Margin="0,4,0,0" Padding="6,2" FontSize="10"
+                        HorizontalAlignment="Center"
+                        Click="OnPickFolderClick"/>
             </StackPanel>
 
             <!-- LOCKED: big countdown, no exit -->
