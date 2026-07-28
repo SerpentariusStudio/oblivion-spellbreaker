@@ -66,7 +66,7 @@ public static class Store
 
     /// <summary>
     /// Read the nightly schedule. A missing/unreadable file yields the default (enabled,
-    /// 22:00–06:00) <b>without</b> writing — the read-only tray must not try to create it;
+    /// 17:00–05:00) <b>without</b> writing — the read-only tray must not try to create it;
     /// the service seeds the file explicitly via <see cref="SeedScheduleIfMissing"/>.
     /// </summary>
     public static ScheduleState LoadSchedule()

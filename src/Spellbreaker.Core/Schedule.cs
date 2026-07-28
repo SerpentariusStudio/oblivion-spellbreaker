@@ -4,8 +4,8 @@ namespace Spellbreaker.Core;
 
 /// <summary>
 /// A recurring nightly lock window, expressed in <b>local</b> wall-clock time. The window
-/// may wrap midnight (e.g. 22:00 → 06:00), which is the whole point: the block should
-/// straddle the night. Times are local so "10pm" means 10pm on the wall, through clock
+/// may wrap midnight (e.g. 17:00 → 05:00), which is the whole point: the block should
+/// straddle the night. Times are local so "5pm" means 5pm on the wall, through clock
 /// changes; the enforcer converts a concrete window's end to an absolute UTC instant when
 /// it arms, so an in-progress lock is never affected by a later clock change.
 /// </summary>
@@ -13,11 +13,11 @@ public sealed class NightlySchedule
 {
     public bool Enabled { get; set; }
 
-    /// <summary>Local time the nightly window opens (default 22:00).</summary>
-    public TimeOnly StartLocal { get; set; } = new(22, 0);
+    /// <summary>Local time the nightly window opens (default 17:00).</summary>
+    public TimeOnly StartLocal { get; set; } = new(17, 0);
 
-    /// <summary>Local time the nightly window closes (default 06:00). Wraps midnight when ≤ Start.</summary>
-    public TimeOnly EndLocal { get; set; } = new(6, 0);
+    /// <summary>Local time the nightly window closes (default 05:00). Wraps midnight when ≤ Start.</summary>
+    public TimeOnly EndLocal { get; set; } = new(5, 0);
 
     public NightlySchedule Clone() =>
         new() { Enabled = Enabled, StartLocal = StartLocal, EndLocal = EndLocal };
@@ -26,7 +26,7 @@ public sealed class NightlySchedule
         Enabled == other.Enabled && StartLocal == other.StartLocal && EndLocal == other.EndLocal;
 
     public static NightlySchedule DefaultNightly() =>
-        new() { Enabled = true, StartLocal = new(22, 0), EndLocal = new(6, 0) };
+        new() { Enabled = true, StartLocal = new(17, 0), EndLocal = new(5, 0) };
 
     public override string ToString() =>
         Enabled ? $"nightly {StartLocal:HH\\:mm}–{EndLocal:HH\\:mm}" : "disabled";

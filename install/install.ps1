@@ -115,5 +115,5 @@ Start-Process $trayExe -ErrorAction SilentlyContinue
 
 Write-Host "Done. Service '$svc' is running and set to auto-start." -ForegroundColor Green
 Write-Host "Default denylist is created at $dataDir\config.json (editable only while idle)." -ForegroundColor Green
-Write-Host "Nightly schedule is ON by default (22:00-06:00, $dataDir\schedule.json)." -ForegroundColor Green
+Write-Host "Nightly schedule is ON by default (17:00-05:00, $dataDir\schedule.json)." -ForegroundColor Green
 Write-Host "  Disabling/changing it takes 24h to take effect and never cuts the current night short." -ForegroundColor Green

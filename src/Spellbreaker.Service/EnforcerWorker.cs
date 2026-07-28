@@ -17,7 +17,7 @@ public sealed class EnforcerWorker : BackgroundService
     {
         Log.Write("Enforcer started.");
 
-        // Make sure a schedule exists on disk (default: nightly 22:00–06:00) so the tray
+        // Make sure a schedule exists on disk (default: nightly 17:00–05:00) so the tray
         // can read it and the operator can see what's in force.
         Store.SeedScheduleIfMissing();
 

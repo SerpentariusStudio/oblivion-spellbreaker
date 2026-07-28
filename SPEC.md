@@ -99,7 +99,7 @@ session:
 ### 4.1 Scheduled nightly windows
 
 In addition to manual start, the service enforces a **recurring nightly window** (default
-**22:00–06:00 local**, enabled by default). The window *arms* an ordinary session — it is
+**17:00–05:00 local**, enabled by default). The window *arms* an ordinary session — it is
 not a separate enforcement path:
 
 - Each tick, if the wall clock is inside the active window and nothing is already locked,
@@ -231,7 +231,7 @@ oblivion-spellbreaker/
 - Add the **block log** after all? It's the cheapest path to a good denylist and you
   declined it; reconsider if gaps annoy you.
 - ~~Should there be **scheduled recurring blocks** in addition to manual start?~~
-  **Done** — see §4.1. Ships as a nightly window (default 22:00–06:00, enabled), armed by
+  **Done** — see §4.1. Ships as a nightly window (default 17:00–05:00, enabled), armed by
   the service as an ordinary no-early-exit session, with a 24h anti-impulse delay on any
   change that would weaken it. Remaining polish: an in-tray schedule *editor* (today the
   schedule is viewable in the tray and settable via the `SCHED` pipe command).
