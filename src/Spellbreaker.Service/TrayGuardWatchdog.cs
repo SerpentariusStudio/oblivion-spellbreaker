@@ -52,10 +52,16 @@ public static class TrayGuardWatchdog
     private static DateTime _userSeenUtc;
     private static int _consecutiveStale;
 
-    public static void Enforce(IReadOnlyCollection<string> explorerAllowedRoots)
+    /// <summary>
+    /// Called on every tick of a running session — unconditionally, whatever the mode. There is
+    /// deliberately no "nothing to enforce, skip it" shortcut here: in
+    /// <see cref="LockMode.None"/> the tray's job is larger, not smaller (it closes every
+    /// Explorer window and identifies the interactive shells for
+    /// <see cref="TerminalEnforcer"/>), so an empty allowlist is the case where the tray is
+    /// most load-bearing.
+    /// </summary>
+    public static void Enforce()
     {
-        if (explorerAllowedRoots.Count == 0) return; // no folder restriction to enforce
-
         // Nobody logged in means no desktop and no Explorer windows — nothing to guard, and
         // a launch would fail anyway. Stay quiet rather than retrying all night.
         if (InteractiveSession.UserName() is not { } user)

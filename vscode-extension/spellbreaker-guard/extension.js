@@ -68,8 +68,18 @@ async function enforce() {
   const session = readActiveSession();
   if (!session) return; // no active session — zero restriction
 
+  // An empty root list is NOT "no restriction" — it is none mode, where nothing is allowed
+  // open. (The service also kills Code.exe outright in none mode, so in practice this closes
+  // windows during the moment before that lands; the old early-return here would have made the
+  // guard silently permissive on exactly the nights it matters most.)
   const roots = session.FrozenVsCodeAllowedRoots || [];
-  if (roots.length === 0) return;
+  if (roots.length === 0) {
+    // Close unconditionally, not via the checks below: a window with no workspace folder open
+    // passes `folders.some(...)` vacuously, so it would otherwise survive none mode indefinitely
+    // and remain a usable editor.
+    await vscode.commands.executeCommand('workbench.action.closeWindow');
+    return;
+  }
 
   const folders = vscode.workspace.workspaceFolders || [];
   const rootOutOfBounds = folders.some((f) => !isUnder(f.uri.fsPath, roots));

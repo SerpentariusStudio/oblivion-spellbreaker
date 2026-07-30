@@ -2,30 +2,37 @@ using System.IO.Pipes;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Spellbreaker.Core;
 
 namespace Spellbreaker.Service;
 
 /// <summary>
-/// Hosts a local named pipe so the (non-elevated) tray UI can ask the service to START a
-/// session. The service is the sole authority: it re-validates every request through
-/// <see cref="SessionManager"/>, so the UI cannot bypass the cap or end a session early —
-/// there is deliberately no STOP command.
+/// Hosts a local named pipe so the (non-elevated) tray UI can ask the service to act. The
+/// service is the sole authority: it re-validates every request through
+/// <see cref="SessionManager"/> / <see cref="PlanManager"/> / <see cref="RootsManager"/>, so
+/// the UI cannot bypass the cap, the folder requirement, the plan's anti-impulse delay — or
+/// end a session early, for which there is deliberately no command at all.
 ///
 /// Protocol (one line each, UTF-8):
-///   "START &lt;minutes&gt;"  -&gt;  "OK &lt;message&gt;"  |  "ERR &lt;message&gt;"
-///   "STATUS"            -&gt;  "ACTIVE &lt;secondsRemaining&gt;"  |  "IDLE"
-///   "SCHED"             -&gt;  human-readable active (and any pending) schedule
-///   "SCHED SET on HH:mm HH:mm" | "SCHED SET off"  -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
-///   "ROOT SET &lt;folder path&gt;" -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
-///   "LOG &lt;text&gt;"        -&gt;  "OK"   (audit relay from the tray's in-session guards)
+///   "START &lt;minutes&gt; [folder|none]"  -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "STATUS"                        -&gt;  "ACTIVE &lt;secondsRemaining&gt; &lt;mode&gt;" | "IDLE"
+///   "ROOT"                          -&gt;  "OK &lt;folder&gt;" | "OK (none)"
+///   "ROOT SET &lt;folder path&gt;"        -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "ROOT CLEAR"                    -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "PLAN" / "PLAN STATUS"          -&gt;  human-readable active (and any pending) plan
+///   "PLAN SET &lt;one-line JSON&gt;"      -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "TERM &lt;pid,pid,...&gt;"            -&gt;  "OK"   (tray's interactive-shell report)
+///   "LOG &lt;text&gt;"                    -&gt;  "OK"   (audit relay from the tray's guards)
 ///
-/// Note: there is deliberately no STOP, and no way to <i>weaken</i> the schedule without the
-/// built-in delay — the service applies <see cref="ScheduleManager"/>'s rules, not the UI.
+/// Note: there is deliberately no STOP, and no way to <i>weaken</i> the plan without the
+/// built-in delay — the service applies <see cref="PlanManager"/>'s rules, not the UI.
 /// </summary>
 public sealed class ControlPipeServer : BackgroundService
 {
+    private static readonly JsonSerializerOptions PlanJsonOpts = new() { PropertyNameCaseInsensitive = true };
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         Log.Write($"Control pipe listening on \\\\.\\pipe\\{Constants.ControlPipeName}");
@@ -90,19 +97,30 @@ public sealed class ControlPipeServer : BackgroundService
         if (command.Equals("STATUS", StringComparison.OrdinalIgnoreCase))
         {
             var s = Store.LoadState();
-            return s is { Active: true } && !s.Expired
-                ? $"ACTIVE {(int)s.Remaining.TotalSeconds}"
-                : "IDLE";
+            return s.Running ? $"ACTIVE {(int)s.Remaining.TotalSeconds} {s.Mode.ToWord()}" : "IDLE";
         }
 
-        if (command.StartsWith("SCHED", StringComparison.OrdinalIgnoreCase))
-            return DispatchSchedule(command);
+        // Each of these carries free-form text (a path, JSON, a pid list) that must not be
+        // chopped up by a generic split, so they are routed on their prefix first.
+        if (command.StartsWith("PLAN", StringComparison.OrdinalIgnoreCase))
+            return DispatchPlan(command);
 
-        // Handled before the generic split below since a folder path can contain spaces.
-        if (command.StartsWith("ROOT ", StringComparison.OrdinalIgnoreCase))
+        if (command.StartsWith("ROOT", StringComparison.OrdinalIgnoreCase))
             return DispatchRoot(command);
 
         var parts = command.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+
+        // The tray's terminal guard reports which shells own a visible window; only the tray can
+        // see that (session 0 has no window station) and only we can kill an elevated one. The
+        // report is re-validated before anything is killed — see TerminalEnforcer.
+        if (parts.Length >= 1 && parts[0].Equals("TERM", StringComparison.OrdinalIgnoreCase))
+        {
+            // A bare "TERM" is a retraction: the tray is still watching and currently sees no
+            // interactive shell. It must be accepted, not rejected as malformed — otherwise the
+            // previous list ages out instead of being withdrawn.
+            TerminalEnforcer.Report(parts.Length == 2 ? ParsePids(parts[1]) : Array.Empty<int>());
+            return "OK";
+        }
 
         // The tray's in-session guards run unelevated and cannot append to the SYSTEM-owned
         // log, so they relay audit lines here. Tagged as relayed: unlike everything else in
@@ -115,61 +133,62 @@ public sealed class ControlPipeServer : BackgroundService
         }
 
         if (parts.Length == 2 && parts[0].Equals("START", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!int.TryParse(parts[1], out var minutes))
-                return "ERR Minutes must be a whole number.";
-
-            var result = SessionManager.Start(minutes);
-            Log.Write($"START {minutes} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
-            return (result.Ok ? "OK " : "ERR ") + result.Message;
-        }
+            return DispatchStart(parts[1]);
 
         return "ERR Unknown command.";
     }
 
-    private static string DispatchSchedule(string command)
+    /// <summary>"START &lt;minutes&gt; [folder|none]" — mode defaults to folder when omitted.</summary>
+    private static string DispatchStart(string arguments)
     {
-        // "SCHED" / "SCHED STATUS" — report the active (and any pending) schedule.
-        var tokens = command.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var schedule = Store.LoadSchedule();
+        var tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Length is < 1 or > 2)
+            return "ERR Usage: START <minutes> [folder|none]";
+
+        if (!int.TryParse(tokens[0], out var minutes))
+            return "ERR Minutes must be a whole number.";
+
+        var mode = LockMode.Folder;
+        if (tokens.Length == 2 && !LockModes.TryParse(tokens[1], out mode))
+            return "ERR Mode must be 'folder' or 'none'.";
+
+        var result = SessionManager.Start(minutes, mode);
+        Log.Write($"START {minutes} {mode.ToWord()} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
+        return (result.Ok ? "OK " : "ERR ") + result.Message;
+    }
+
+    private static string DispatchPlan(string command)
+    {
+        // Split into at most 3 tokens so a JSON payload keeps its internal spaces.
+        var tokens = command.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        var planState = Store.LoadPlan();
 
         if (tokens.Length == 1 || tokens[1].Equals("STATUS", StringComparison.OrdinalIgnoreCase))
         {
-            var s = $"SCHED {schedule.Active}";
-            if (schedule.HasPending)
-                s += $"; pending '{schedule.Pending}' at {schedule.PendingEffectiveUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm}";
+            var s = $"PLAN {planState.Active}";
+            if (planState.HasPending)
+                s += $"; pending '{planState.Pending}' at " +
+                     $"{planState.PendingEffectiveUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm}";
             return s;
         }
 
-        if (!tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
-            return "ERR Usage: SCHED [STATUS] | SCHED SET on HH:mm HH:mm | SCHED SET off";
+        if (tokens.Length != 3 || !tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
+            return "ERR Usage: PLAN [STATUS] | PLAN SET <json>";
 
-        // "SCHED SET off"
-        if (tokens.Length >= 3 && tokens[2].Equals("off", StringComparison.OrdinalIgnoreCase))
+        WeeklyPlan? desired;
+        try
         {
-            var desired = schedule.Active.Clone();
-            desired.Enabled = false;
-            return ApplyScheduleChange(schedule, desired);
+            desired = JsonSerializer.Deserialize<WeeklyPlan>(tokens[2], PlanJsonOpts);
         }
-
-        // "SCHED SET on HH:mm HH:mm"
-        if (tokens.Length == 5 && tokens[2].Equals("on", StringComparison.OrdinalIgnoreCase))
+        catch (JsonException ex)
         {
-            if (!TryParseHm(tokens[3], out var start) || !TryParseHm(tokens[4], out var end))
-                return "ERR Times must be HH:mm (24-hour), e.g. SCHED SET on 22:00 06:00.";
-
-            var desired = new NightlySchedule { Enabled = true, StartLocal = start, EndLocal = end };
-            return ApplyScheduleChange(schedule, desired);
+            return "ERR Plan is not valid JSON: " + ex.Message;
         }
+        if (desired is null) return "ERR Plan is empty.";
 
-        return "ERR Usage: SCHED SET on HH:mm HH:mm | SCHED SET off";
-    }
-
-    private static string ApplyScheduleChange(ScheduleState schedule, NightlySchedule desired)
-    {
-        var result = ScheduleManager.Request(schedule, desired, DateTime.UtcNow);
-        if (result.Ok) Store.SaveSchedule(schedule);
-        Log.Write($"SCHED SET {desired} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
+        var result = PlanManager.Request(planState, desired, DateTime.UtcNow);
+        if (result.Ok) Store.SavePlan(planState);
+        Log.Write($"PLAN SET '{desired}' -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
         return (result.Ok ? "OK " : "ERR ") + result.Message;
     }
 
@@ -177,14 +196,34 @@ public sealed class ControlPipeServer : BackgroundService
     {
         // Split into at most 3 tokens so the folder path keeps any internal spaces.
         var tokens = command.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
-        if (tokens.Length != 3 || !tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
-            return "ERR Usage: ROOT SET <folder path>";
 
-        var result = RootsManager.SetExtraRoot(tokens[2].Trim());
+        if (tokens.Length == 1)
+            return "OK " + (RootsManager.Current() ?? "(none)");
+
+        if (tokens.Length == 2 && tokens[1].Equals("CLEAR", StringComparison.OrdinalIgnoreCase))
+        {
+            var cleared = RootsManager.ClearAllowedRoot();
+            Log.Write($"ROOT CLEAR -> {(cleared.Ok ? "OK" : "ERR")}: {cleared.Message}");
+            return (cleared.Ok ? "OK " : "ERR ") + cleared.Message;
+        }
+
+        if (tokens.Length != 3 || !tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
+            return "ERR Usage: ROOT | ROOT SET <folder path> | ROOT CLEAR";
+
+        var result = RootsManager.SetAllowedRoot(tokens[2].Trim());
         Log.Write($"ROOT SET {tokens[2]} -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
         return (result.Ok ? "OK " : "ERR ") + result.Message;
     }
 
-    private static bool TryParseHm(string text, out TimeOnly time) =>
-        TimeOnly.TryParseExact(text, "HH:mm", out time) || TimeOnly.TryParse(text, out time);
+    /// <summary>
+    /// Parse a comma-separated pid list, dropping anything unparseable rather than failing the
+    /// whole report — a malformed entry should cost one shell's enforcement for one tick, not
+    /// all of it.
+    /// </summary>
+    private static int[] ParsePids(string csv) =>
+        csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => int.TryParse(t, out var pid) ? pid : -1)
+            .Where(pid => pid > 0)
+            .Distinct()
+            .ToArray();
 }

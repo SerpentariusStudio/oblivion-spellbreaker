@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -9,21 +10,27 @@ namespace Spellbreaker.Tray;
 
 /// <summary>
 /// Runs the in-session guards the service cannot run itself. The service is LocalSystem in
-/// session 0 and has no access to the interactive user's shell, so <see cref="ExplorerGuard"/>
-/// is driven from here — the tray is already launched into the user's session at logon.
+/// session 0 and has no access to the interactive user's shell or window station, so
+/// <see cref="ExplorerGuard"/> and <see cref="TerminalGuard"/> are driven from here — the tray
+/// is already launched into the user's session at logon. That makes the tray load-bearing
+/// rather than decorative, which is why the service bothers to keep it alive
+/// (<c>TrayGuardWatchdog</c>).
 ///
-/// <para>Deliberately its own thread rather than the UI's <c>DispatcherTimer</c>:
-/// <c>Shell.Application</c> calls are synchronous cross-process COM into explorer.exe, and a
-/// hung Explorer would otherwise freeze the countdown window. It's an STA thread because
-/// that is the apartment <c>Shell.Application</c> expects.</para>
-///
-/// <para>Two threads, not one. The heartbeat that <c>TrayGuardWatchdog</c> watches has to
-/// keep flowing while the guard thread is parked inside a slow COM call — closing windows
-/// makes Explorer briefly unresponsive, and pings written from the guard thread itself
-/// stalled behind exactly that, so the service killed and relaunched a tray that was
-/// working fine. The ping thread only touches a small file, so it cannot block; to keep the
-/// heartbeat honest it stops pinging if the guard thread stops making progress entirely,
-/// which is the real "wedged" case the watchdog exists to catch.</para>
+/// <para><b>Three threads, all deliberate.</b></para>
+/// <para>1. The <b>Explorer</b> guard gets its own thread rather than the UI's
+/// <c>DispatcherTimer</c>: <c>Shell.Application</c> calls are synchronous cross-process COM into
+/// explorer.exe, and a hung Explorer would otherwise freeze the countdown window. It's an STA
+/// thread because that is the apartment <c>Shell.Application</c> expects.</para>
+/// <para>2. The <b>terminal</b> guard is separate from the Explorer guard specifically so a
+/// stalled COM call cannot suspend the shell block. Closing Explorer windows routinely makes
+/// Explorer briefly unresponsive, and during None-mode nights that is exactly when a terminal
+/// must not quietly become available for several seconds.</para>
+/// <para>3. The <b>heartbeat</b> that <c>TrayGuardWatchdog</c> watches has to keep flowing while
+/// a guard thread is parked inside a slow call — pings written from the guard thread itself
+/// stalled behind exactly that, and the service killed and relaunched a tray that was working
+/// fine. The ping thread only touches a small file, so it cannot block; to keep the heartbeat
+/// honest it stops pinging if <i>either</i> guard stops making progress entirely, which is the
+/// real "wedged" case the watchdog exists to catch.</para>
 /// </summary>
 internal static class GuardLoop
 {
@@ -32,11 +39,11 @@ internal static class GuardLoop
     private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// How long the guard thread may make no progress before the tray declares itself
-    /// unhealthy and lets the heartbeat lapse. Generous on purpose: this must sit well above
-    /// the worst legitimate COM stall, since the penalty is being killed and relaunched.
-    /// A tray that is killed outright still stops pinging instantly, so tampering is caught
-    /// just as fast as before — only genuine slowness is forgiven.
+    /// How long a guard thread may make no progress before the tray declares itself unhealthy
+    /// and lets the heartbeat lapse. Generous on purpose: this must sit well above the worst
+    /// legitimate COM stall, since the penalty is being killed and relaunched. A tray that is
+    /// killed outright still stops pinging instantly, so tampering is caught just as fast as
+    /// before — only genuine slowness is forgiven.
     /// </summary>
     private static readonly TimeSpan GuardStuckAfter = TimeSpan.FromSeconds(60);
 
@@ -50,21 +57,25 @@ internal static class GuardLoop
     private static readonly TimeSpan LogRepeatWindow = TimeSpan.FromSeconds(10);
 
     private static readonly Dictionary<string, DateTime> LastLogged = new();
+    private static readonly object LogGate = new();
 
-    /// <summary>Written by the guard thread, read by the ping thread. <see cref="long"/> ticks
+    /// <summary>Written by the guard threads, read by the ping thread. <see cref="long"/> ticks
     /// rather than <see cref="DateTime"/> so the exchange is atomic on all architectures.</summary>
-    private static long _lastProgressTicks = DateTime.UtcNow.Ticks;
+    private static long _explorerProgressTicks = DateTime.UtcNow.Ticks;
+
+    private static long _terminalProgressTicks = DateTime.UtcNow.Ticks;
 
     private static string HeartbeatPath =>
         Path.Combine(Constants.UserDataDir, Constants.TrayHeartbeatFileName);
 
     public static void Start()
     {
-        // IsBackground on both: neither must keep the process alive after the UI shuts down.
-        var guard = new Thread(RunGuard) { IsBackground = true, Name = "Spellbreaker guard" };
-        guard.SetApartmentState(ApartmentState.STA); // the apartment Shell.Application expects
-        guard.Start();
+        // IsBackground on all three: none must keep the process alive after the UI shuts down.
+        var explorer = new Thread(RunExplorerGuard) { IsBackground = true, Name = "Spellbreaker explorer guard" };
+        explorer.SetApartmentState(ApartmentState.STA); // the apartment Shell.Application expects
+        explorer.Start();
 
+        new Thread(RunTerminalGuard) { IsBackground = true, Name = "Spellbreaker terminal guard" }.Start();
         new Thread(RunHeartbeat) { IsBackground = true, Name = "Spellbreaker heartbeat" }.Start();
     }
 
@@ -77,25 +88,34 @@ internal static class GuardLoop
     {
         while (true)
         {
-            var lastProgress = new DateTime(Interlocked.Read(ref _lastProgressTicks), DateTimeKind.Utc);
-            if (DateTime.UtcNow - lastProgress < GuardStuckAfter)
+            if (Fresh(ref _explorerProgressTicks) && Fresh(ref _terminalProgressTicks))
                 Heartbeat.Write(HeartbeatPath);
 
             Thread.Sleep(PingInterval);
         }
+
+        static bool Fresh(ref long ticks)
+        {
+            var last = new DateTime(Interlocked.Read(ref ticks), DateTimeKind.Utc);
+            return DateTime.UtcNow - last < GuardStuckAfter;
+        }
     }
 
-    private static void RunGuard()
+    private static void RunExplorerGuard()
     {
         while (true)
         {
             try
             {
-                var state = Store.LoadState();
-                if (state is { Active: true } && !state.Expired)
+                if (Store.LoadState() is { Running: true } state)
                 {
                     var started = Stopwatch.StartNew();
+
+                    // An empty frozen root list is None mode, i.e. "close every window" — not
+                    // "no restriction". ExplorerGuard treats it that way; do not add a
+                    // count-zero shortcut here.
                     ExplorerGuard.Enforce(state.FrozenExplorerAllowedRoots, Audit);
+
                     if (started.Elapsed > SlowPassThreshold)
                         Audit($"Explorer guard pass took {started.Elapsed.TotalSeconds:F1}s (Explorer busy?).");
                 }
@@ -108,7 +128,59 @@ internal static class GuardLoop
 
             // Progress is recorded after the pass, so a thread parked inside COM stops
             // advancing it and eventually lets the heartbeat lapse.
-            Interlocked.Exchange(ref _lastProgressTicks, DateTime.UtcNow.Ticks);
+            Interlocked.Exchange(ref _explorerProgressTicks, DateTime.UtcNow.Ticks);
+            Thread.Sleep(Constants.PollIntervalMs);
+        }
+    }
+
+    /// <summary>
+    /// Reports which shells are interactive during a None lock. This thread only ever
+    /// <i>reports</i> — the service does the killing, because an unelevated tray cannot touch an
+    /// elevated shell and because a relayed pid list has to be re-validated by the authority
+    /// that acts on it. See <see cref="TerminalGuard"/>.
+    /// </summary>
+    private static void RunTerminalGuard()
+    {
+        var hadPids = false;
+
+        while (true)
+        {
+            try
+            {
+                if (Store.LoadState() is { Running: true, Mode: LockMode.None } state)
+                {
+                    var pids = TerminalGuard.FindInteractiveShellPids(state.FrozenTerminalShellDenylist);
+
+                    if (pids.Count > 0)
+                    {
+                        // Resent every tick while any candidate remains, not just when the set
+                        // changes: the service ignores a report older than a few seconds, so a
+                        // shell it could not kill on the first pass has to keep being named.
+                        PipeClient.Send("TERM " + string.Join(",", pids), timeoutMs: 500);
+                        hadPids = true;
+                        Audit($"Interactive shell(s) found during none lock: {pids.Count} — reported for termination.");
+                    }
+                    else if (hadPids)
+                    {
+                        // One empty report on the way down, to retract the previous list
+                        // promptly rather than letting it age out. Without it a pid that was
+                        // just killed stays named for a few seconds, and a reused pid could be
+                        // killed on the strength of a dead process's name.
+                        PipeClient.Send("TERM ", timeoutMs: 500);
+                        hadPids = false;
+                    }
+                }
+                else
+                {
+                    hadPids = false;
+                }
+            }
+            catch
+            {
+                // Same reasoning as the Explorer loop: a bad tick must not end the thread.
+            }
+
+            Interlocked.Exchange(ref _terminalProgressTicks, DateTime.UtcNow.Ticks);
             Thread.Sleep(Constants.PollIntervalMs);
         }
     }
@@ -120,16 +192,21 @@ internal static class GuardLoop
     private static void Audit(string message)
     {
         var now = DateTime.UtcNow;
-        if (LastLogged.TryGetValue(message, out var last) && now - last < LogRepeatWindow) return;
 
-        // Each distinct folder path is its own key, so drop expired ones rather than
-        // accumulating an entry per folder the user browses over a long session.
-        foreach (var stale in LastLogged.Where(e => now - e.Value >= LogRepeatWindow).ToList())
-            LastLogged.Remove(stale.Key);
+        // Called from both guard threads now, so the dedupe table needs a lock.
+        lock (LogGate)
+        {
+            if (LastLogged.TryGetValue(message, out var last) && now - last < LogRepeatWindow) return;
 
-        LastLogged[message] = now;
+            // Each distinct folder path is its own key, so drop expired ones rather than
+            // accumulating an entry per folder the user browses over a long session.
+            foreach (var stale in LastLogged.Where(e => now - e.Value >= LogRepeatWindow).ToList())
+                LastLogged.Remove(stale.Key);
 
-        // Short timeout: this runs on the guard thread, so a wedged pipe must not stall
+            LastLogged[message] = now;
+        }
+
+        // Short timeout: this runs on a guard thread, so a wedged pipe must not stall
         // enforcement any longer than necessary.
         PipeClient.Send("LOG " + message, timeoutMs: 500);
     }

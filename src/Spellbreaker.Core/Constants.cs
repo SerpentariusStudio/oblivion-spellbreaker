@@ -19,11 +19,20 @@ public static class Constants
     public const int PollIntervalMs = 500;
 
     /// <summary>
-    /// Anti-impulse delay before a schedule change that could <i>reduce</i> enforcement
-    /// (disable/narrow/shift) takes effect. Enabling is immediate; weakening waits this
-    /// long, so the nightly lock can't be switched off right before the window opens.
+    /// Anti-impulse delay before a weekly-plan change that could <i>reduce</i> enforcement
+    /// anywhere in the week takes effect. Tightening is immediate; weakening waits this long,
+    /// so a nightly window can't be switched off right before it opens. See
+    /// <see cref="PlanManager"/> for how "weakening" is decided.
     /// </summary>
-    public const int ScheduleChangeDelayHours = 24;
+    public const int PlanChangeDelayHours = 24;
+
+    /// <summary>
+    /// How long the service trusts the tray's report of which processes own a visible window.
+    /// The tray republishes it every poll, so anything older means the tray is gone and the
+    /// shell part of the terminal block simply stops matching — it must never act on a stale
+    /// snapshot and kill a shell the user opened after the tray died.
+    /// </summary>
+    public const int WindowReportMaxAgeMs = 5000;
 
     /// <summary>Named pipe the service hosts to receive START requests from the UI.</summary>
     public const string ControlPipeName = "spellbreaker-control";
@@ -40,8 +49,14 @@ public static class Constants
     /// <summary>User-editable denylist/config. Only consulted when IDLE; frozen at start.</summary>
     public static string ConfigFile => Path.Combine(DataDir, "config.json");
 
-    /// <summary>Recurring nightly schedule. SYSTEM-owned; changed only via the service.</summary>
-    public static string ScheduleFile => Path.Combine(DataDir, "schedule.json");
+    /// <summary>Recurring weekly plan. SYSTEM-owned; changed only via the service.</summary>
+    public static string PlanFile => Path.Combine(DataDir, "plan.json");
+
+    /// <summary>
+    /// The v1 single-nightly-window schedule, superseded by <see cref="PlanFile"/>. Only read
+    /// once, to migrate an existing install (see <c>Store.SeedPlanIfMissing</c>).
+    /// </summary>
+    public static string LegacyScheduleFile => Path.Combine(DataDir, "schedule.json");
 
     public static string LogFile => Path.Combine(DataDir, "spellbreaker.log");
 

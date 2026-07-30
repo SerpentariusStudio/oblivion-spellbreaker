@@ -115,5 +115,9 @@ Start-Process $trayExe -ErrorAction SilentlyContinue
 
 Write-Host "Done. Service '$svc' is running and set to auto-start." -ForegroundColor Green
 Write-Host "Default denylist is created at $dataDir\config.json (editable only while idle)." -ForegroundColor Green
-Write-Host "Nightly schedule is ON by default (17:00-05:00, $dataDir\schedule.json)." -ForegroundColor Green
-Write-Host "  Disabling/changing it takes 24h to take effect and never cuts the current night short." -ForegroundColor Green
+Write-Host "Weekly plan is ON by default: every night 17:00-05:00 in NONE mode ($dataDir\plan.json)." -ForegroundColor Green
+Write-Host "  None mode = no folder allowed, no terminal, no VS Code. Edit it in the tray." -ForegroundColor Green
+Write-Host "  Tightening applies immediately; anything that weakens the plan waits 24h and never" -ForegroundColor Green
+Write-Host "  cuts the current night short. An existing schedule.json is migrated automatically." -ForegroundColor Green
+Write-Host "There is NO allowed folder by default, and the pick is cleared when each session ends," -ForegroundColor Green
+Write-Host "  so a folder-mode session cannot start until you choose one in the tray." -ForegroundColor Green

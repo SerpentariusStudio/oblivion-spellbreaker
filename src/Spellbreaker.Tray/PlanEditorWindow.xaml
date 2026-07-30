@@ -1,0 +1,88 @@
+<Window x:Class="Spellbreaker.Tray.PlanEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sys="clr-namespace:System;assembly=mscorlib"
+        Title="Spellbreaker — weekly plan"
+        Width="520" Height="520"
+        Background="#FF1B1B22"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False">
+    <Window.Resources>
+        <!-- Free-text day/mode entry would let a typo silently drop a night from the plan, so
+             both are pick-lists and parsing them cannot fail. -->
+        <x:Array x:Key="Days" Type="sys:String">
+            <sys:String>mon</sys:String>
+            <sys:String>tue</sys:String>
+            <sys:String>wed</sys:String>
+            <sys:String>thu</sys:String>
+            <sys:String>fri</sys:String>
+            <sys:String>sat</sys:String>
+            <sys:String>sun</sys:String>
+        </x:Array>
+        <x:Array x:Key="Modes" Type="sys:String">
+            <sys:String>none</sys:String>
+            <sys:String>folder</sys:String>
+        </x:Array>
+
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#DDFFFFFF"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" TextWrapping="Wrap" FontSize="11" Foreground="#AAFFFFFF"
+                   Text="Each row is one recurring lock window. A window whose end is at or before its start wraps past midnight into the next day, and belongs to the day it starts on. Overlapping windows resolve to the strictest mode."/>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,10,0,6">
+            <CheckBox x:Name="EnabledBox" Content="Plan enabled" Foreground="#DDFFFFFF"
+                      VerticalAlignment="Center"/>
+            <Button Content="Add window" Margin="16,0,0,0" Padding="8,3" Click="OnAddClick"/>
+            <Button Content="Remove selected" Margin="6,0,0,0" Padding="8,3" Click="OnRemoveClick"/>
+            <Button Content="Reset to default" Margin="6,0,0,0" Padding="8,3" Click="OnResetClick"/>
+        </StackPanel>
+
+        <DataGrid x:Name="Rows" Grid.Row="2"
+                  AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  Background="#FF23232C" Foreground="#EEFFFFFF"
+                  RowBackground="#FF23232C" AlternatingRowBackground="#FF272730"
+                  BorderBrush="#33FFFFFF" HorizontalGridLinesBrush="#22FFFFFF"
+                  SelectionMode="Extended">
+            <DataGrid.Columns>
+                <DataGridComboBoxColumn Header="Day" Width="80"
+                                        ItemsSource="{StaticResource Days}"
+                                        SelectedValueBinding="{Binding Day, UpdateSourceTrigger=PropertyChanged}"/>
+                <DataGridTextColumn Header="Start (HH:mm)" Width="110"
+                                    Binding="{Binding Start, UpdateSourceTrigger=PropertyChanged}"/>
+                <DataGridTextColumn Header="End (HH:mm)" Width="110"
+                                    Binding="{Binding End, UpdateSourceTrigger=PropertyChanged}"/>
+                <DataGridComboBoxColumn Header="Mode" Width="100"
+                                        ItemsSource="{StaticResource Modes}"
+                                        SelectedValueBinding="{Binding Mode, UpdateSourceTrigger=PropertyChanged}"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock x:Name="PendingText" Grid.Row="3" Margin="0,8,0,0"
+                   FontSize="11" TextWrapping="Wrap" Foreground="#7799B6FF"/>
+
+        <TextBlock x:Name="StatusText" Grid.Row="4" Margin="0,6,0,0"
+                   FontSize="11" TextWrapping="Wrap" Foreground="#FFB36B6B"/>
+
+        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <TextBlock Text="Tightening applies now; anything that weakens the plan waits 24h."
+                       FontSize="10" Foreground="#88FFFFFF" VerticalAlignment="Center"
+                       Margin="0,0,12,0"/>
+            <Button Content="Apply" Padding="14,4" Click="OnApplyClick"/>
+            <Button Content="Close" Padding="14,4" Margin="6,0,0,0" Click="OnCloseClick"/>
+        </StackPanel>
+    </Grid>
+</Window>

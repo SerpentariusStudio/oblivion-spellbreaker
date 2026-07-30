@@ -1,6 +1,6 @@
+using System;
 using System.ComponentModel;
 using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
@@ -13,9 +13,17 @@ namespace Spellbreaker.Tray;
 
 public partial class MainWindow : Window
 {
+    /// <summary>How far ahead of a scheduled window to warn. Enough to save work and close
+    /// things before a None window kills the editor and the terminals out from under you.</summary>
+    private static readonly TimeSpan WarnAhead = TimeSpan.FromMinutes(5);
+
     private readonly DispatcherTimer _timer;
     private readonly WinForms.NotifyIcon _tray;
     private bool _exiting;
+
+    /// <summary>The window start already warned about, so the balloon fires once per window
+    /// rather than twice a second for the five minutes before it opens.</summary>
+    private DateTime? _warnedFor;
 
     public MainWindow()
     {
@@ -28,72 +36,107 @@ public partial class MainWindow : Window
         _timer.Start();
         Refresh();
 
-        // The Explorer guard has to run from the user's session; see GuardLoop. It keeps
-        // running whether or not this window is visible, and is not stopped by TryExit —
-        // the process going away is what the service's watchdog reacts to.
+        // The Explorer and terminal guards have to run from the user's session; see GuardLoop.
+        // They keep running whether or not this window is visible, and are not stopped by
+        // TryExit — the process going away is what the service's watchdog reacts to.
         GuardLoop.Start();
     }
 
     // ---- state reflection ----------------------------------------------------------
 
-    private bool SessionActive()
-    {
-        var s = Store.LoadState();
-        return s is { Active: true } && !s.Expired;
-    }
+    private static bool SessionActive() => Store.LoadState().Running;
 
     private void Refresh()
     {
         var state = Store.LoadState();
-        if (state is { Active: true } && !state.Expired)
+        if (state.Running)
         {
             IdlePanel.Visibility = Visibility.Collapsed;
             LockedPanel.Visibility = Visibility.Visible;
             MinimizeButton.Visibility = Visibility.Visible;
-            var text = FormatCountdown(state.Remaining);
+
+            var text = SessionManager.Describe(state.Remaining);
+            LockedHeader.Text = state.Mode == LockMode.None ? "LOCKED IN — NONE" : "LOCKED IN — FOLDER";
             Countdown.Text = text;
-            _tray.Text = $"Spellbreaker — locked {text}";
+            LockedDetail.Text = state.Mode == LockMode.None
+                ? "no folder, no terminal, no editor"
+                : $"only {FolderLabel(state.FrozenVsCodeAllowedRoots.Count > 0 ? state.FrozenVsCodeAllowedRoots[0] : null)}";
+            _tray.Text = $"Spellbreaker — locked {text} ({state.Mode.ToWord()})";
         }
         else
         {
             LockedPanel.Visibility = Visibility.Collapsed;
             MinimizeButton.Visibility = Visibility.Collapsed;
             IdlePanel.Visibility = Visibility.Visible;
-            SchedInfo.Text = DescribeSchedule();
-            RootsInfo.Text = DescribeRoots();
+
+            var root = RootsManager.Current();
+            RootsInfo.Text = root is null ? "Allowed folder: (none)" : $"Allowed folder: {FolderLabel(root)}";
+            PickFolderButton.IsEnabled = true;
+            ClearFolderButton.IsEnabled = root is not null;
+
+            // Folder mode with nothing picked is not startable — that is the whole point of
+            // clearing the pick at the end of every session, so make the reason visible rather
+            // than only rejecting the click.
+            StartButton.IsEnabled = !(FolderModeRadio.IsChecked == true && root is null);
+            PlanInfo.Text = DescribePlan();
             _tray.Text = "Spellbreaker — idle";
         }
+
+        WarnAboutUpcomingWindow();
     }
 
-    /// <summary>MM:SS for short sessions, H:MM:SS once a lock runs an hour or longer (e.g. a nightly window).</summary>
-    private static string FormatCountdown(TimeSpan r) =>
-        r.TotalHours >= 1
-            ? $"{(int)r.TotalHours}:{r.Minutes:00}:{r.Seconds:00}"
-            : $"{r.Minutes:00}:{r.Seconds:00}";
+    /// <summary>Folder name alone, with the full path as a tooltip's worth of context in the log
+    /// rather than in a 240px window.</summary>
+    private static string FolderLabel(string? path) =>
+        string.IsNullOrEmpty(path) ? "(none)" : Path.GetFileName(path.TrimEnd('\\', '/'));
 
-    /// <summary>Read-only view of the nightly schedule for the idle panel.</summary>
-    private static string DescribeSchedule()
+    /// <summary>Read-only summary of the weekly plan for the idle panel.</summary>
+    private static string DescribePlan()
     {
-        var sched = Store.LoadSchedule();
-        var line = sched.Active.Enabled
-            ? $"Nightly lock: {sched.Active.StartLocal:HH\\:mm}–{sched.Active.EndLocal:HH\\:mm}"
-            : "Nightly lock: off";
-        if (sched.HasPending)
-            line += $"\n(change to '{sched.Pending}' at {sched.PendingEffectiveUtc!.Value.ToLocalTime():MMM d HH:mm})";
+        var planState = Store.LoadPlan();
+        var plan = planState.Active;
+
+        string line;
+        if (!plan.Enabled) line = "Weekly plan: off";
+        else if (plan.Entries.Count == 0) line = "Weekly plan: empty";
+        else if (PlanMath.TryNextWindowStart(plan, DateTime.Now, out var next, out var mode))
+            line = $"Next lock: {mode.ToWord()} {next:ddd HH:mm}";
+        else line = "Weekly plan: on";
+
+        if (planState.HasPending)
+            line += $"\n(staged change at {planState.PendingEffectiveUtc!.Value.ToLocalTime():MMM d HH:mm})";
         return line;
     }
 
-    /// <summary>Read-only view of the current whitelist for the idle panel.</summary>
-    private static string DescribeRoots()
+    /// <summary>
+    /// Balloon warning shortly before a scheduled window opens. Fires whatever the current
+    /// state: a None window opening over a running Folder session is exactly when the warning
+    /// matters most, since it is about to close the editor and the shells.
+    /// </summary>
+    private void WarnAboutUpcomingWindow()
     {
-        var config = Store.LoadConfig();
-        var defaultName = Path.GetFileName(Config.DefaultAllowedRoot.TrimEnd('\\'));
-        var extra = config.VsCodeAllowedRoots.FirstOrDefault(r =>
-            !string.Equals(r, Config.DefaultAllowedRoot, StringComparison.OrdinalIgnoreCase));
-        return extra is null
-            ? $"Whitelist: {defaultName} only"
-            : $"Whitelist: {defaultName} + {Path.GetFileName(extra.TrimEnd('\\'))}";
+        var plan = Store.LoadPlan().Active;
+        if (!PlanMath.TryNextWindowStart(plan, DateTime.Now, out var start, out var mode))
+        {
+            _warnedFor = null;
+            return;
+        }
+
+        var until = start - DateTime.Now;
+        if (until > WarnAhead || until < TimeSpan.Zero) return;
+        if (_warnedFor == start) return;
+        _warnedFor = start;
+
+        var minutes = Math.Max(1, (int)Math.Ceiling(until.TotalMinutes));
+        var detail = mode == LockMode.None
+            ? "Folders, terminals and VS Code all close. Save your work."
+            : "Only the allowed folder stays open.";
+        _tray.ShowBalloonTip(8000, "Spellbreaker",
+            $"{mode.ToWord()} lock starts in {minutes} min ({start:HH:mm}). {detail}",
+            WinForms.ToolTipIcon.Warning);
     }
+
+    // ---- the allowed folder ---------------------------------------------------------
 
     private void OnPickFolderClick(object sender, RoutedEventArgs e)
     {
@@ -101,15 +144,27 @@ public partial class MainWindow : Window
 
         using var dlg = new WinForms.FolderBrowserDialog
         {
-            Description = "Pick an extra folder to allow in VS Code / Explorer",
+            Description = "Pick the one folder you're allowed to work in",
             UseDescriptionForTitle = true,
         };
         if (dlg.ShowDialog() != WinForms.DialogResult.OK) return;
 
-        var response = PipeClient.Send($"ROOT SET {dlg.SelectedPath}");
-        StatusText.Text = response.StartsWith("OK", StringComparison.OrdinalIgnoreCase)
-            ? ""
-            : (response.Length > 4 ? response[4..] : response);
+        Report(PipeClient.Send($"ROOT SET {dlg.SelectedPath}"));
+        Refresh();
+    }
+
+    private void OnClearFolderClick(object sender, RoutedEventArgs e)
+    {
+        StatusText.Text = "";
+        Report(PipeClient.Send("ROOT CLEAR"));
+        Refresh();
+    }
+
+    private void OnModeChanged(object sender, RoutedEventArgs e)
+    {
+        // Radio buttons fire Checked during InitializeComponent, before the panels exist.
+        if (StatusText is null) return;
+        StatusText.Text = "";
         Refresh();
     }
 
@@ -118,11 +173,18 @@ public partial class MainWindow : Window
     private void OnStartClick(object sender, RoutedEventArgs e)
     {
         StatusText.Text = "";
+        var mode = NoneModeRadio.IsChecked == true ? LockMode.None : LockMode.Folder;
+
+        if (mode == LockMode.Folder && RootsManager.Current() is null)
+        {
+            StatusText.Text = "Pick a folder first — folder mode has nothing to allow without one.";
+            return;
+        }
 
         // Deliberate entry: explicit, in-range typed number. No default, no clamping.
         if (!int.TryParse(MinutesBox.Text.Trim(), out var minutes))
         {
-            StatusText.Text = "Type a number 1–10.";
+            StatusText.Text = $"Type a number {Constants.MinSessionMinutes}–{Constants.MaxSessionMinutes}.";
             return;
         }
         if (minutes < Constants.MinSessionMinutes || minutes > Constants.MaxSessionMinutes)
@@ -131,7 +193,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var response = PipeClient.Send($"START {minutes}");
+        var response = PipeClient.Send($"START {minutes} {mode.ToWord()}");
         if (response.StartsWith("OK", StringComparison.OrdinalIgnoreCase))
         {
             MinutesBox.Clear();
@@ -139,8 +201,20 @@ public partial class MainWindow : Window
         }
         else
         {
-            StatusText.Text = response.Length > 4 ? response[4..] : response;
+            Report(response);
         }
+    }
+
+    // ---- the weekly plan editor -----------------------------------------------------
+
+    private void OnEditPlanClick(object sender, RoutedEventArgs e)
+    {
+        // Editable during a session on purpose: a plan change never touches a window that is
+        // already armed (that lives in the frozen session state), and weakening one still waits
+        // out the delay — so there is nothing to protect by hiding the editor while locked.
+        var editor = new PlanEditorWindow { Owner = this };
+        editor.ShowDialog();
+        Refresh();
     }
 
     // ---- close / tray behavior -----------------------------------------------------
@@ -243,6 +317,13 @@ public partial class MainWindow : Window
     }
 
     // ---- misc UI -------------------------------------------------------------------
+
+    /// <summary>Show the service's reply, stripped of its OK/ERR prefix. Success is silent.</summary>
+    private void Report(string response)
+    {
+        if (response.StartsWith("OK", StringComparison.OrdinalIgnoreCase)) { StatusText.Text = ""; return; }
+        StatusText.Text = response.Length > 4 ? response[4..] : response;
+    }
 
     private static readonly Regex NonDigit = new("[^0-9]", RegexOptions.Compiled);
     private void OnDigitsOnly(object sender, TextCompositionEventArgs e)

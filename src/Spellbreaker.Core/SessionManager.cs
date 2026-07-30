@@ -2,19 +2,29 @@ namespace Spellbreaker.Core;
 
 /// <summary>
 /// The single place session rules live, so the service and any other caller enforce the
-/// exact same invariants: deliberate, bounded duration; deny early exit; freeze the
-/// denylist at start.
+/// exact same invariants: deliberate, bounded duration; a folder chosen before a Folder lock;
+/// deny early exit; freeze everything the guards act on at start.
 /// </summary>
 public static class SessionManager
 {
     public sealed record StartResult(bool Ok, string Message, SessionState? State = null);
 
     /// <summary>
-    /// Validate and start a session of <paramref name="minutes"/>. Out-of-range requests
-    /// are <b>rejected, not clamped</b> — a fat-fingered "600" fails loudly instead of
-    /// silently locking the user in.
+    /// Validate and start a session of <paramref name="minutes"/> in <paramref name="mode"/>.
+    /// Out-of-range requests are <b>rejected, not clamped</b> — a fat-fingered "600" fails
+    /// loudly instead of silently locking the user in.
+    ///
+    /// <para>A <see cref="LockMode.Folder"/> start requires a folder to have been picked
+    /// already; without one there is nothing for the lock to allow, and it would be
+    /// indistinguishable from None without saying so. A <see cref="LockMode.None"/> start needs
+    /// nothing and is always available — going dark is never gated.</para>
+    ///
+    /// <para>Starting on top of a running session is refused, <i>except</i> that a None start
+    /// may tighten a running Folder lock: that only ever adds enforcement, which is the same
+    /// asymmetry the plan's change control uses. It extends the deadline when the new one is
+    /// later and never pulls it in, so this cannot become an early exit.</para>
     /// </summary>
-    public static StartResult Start(int minutes)
+    public static StartResult Start(int minutes, LockMode mode)
     {
         if (minutes < Constants.MinSessionMinutes || minutes > Constants.MaxSessionMinutes)
         {
@@ -22,29 +32,58 @@ public static class SessionManager
                 $"Rejected: duration must be {Constants.MinSessionMinutes}–{Constants.MaxSessionMinutes} minutes (got {minutes}).");
         }
 
-        var existing = Store.LoadState();
-        if (existing is { Active: true } && !existing.Expired)
+        var config = Store.LoadConfig();
+        if (mode == LockMode.Folder && config.VsCodeAllowedRoots.Count == 0)
         {
             return new StartResult(false,
-                $"A session is already active ({(int)existing.Remaining.TotalMinutes}m {existing.Remaining.Seconds}s left). There is no early exit.");
+                "Rejected: pick the folder you're allowed to work in before locking in.");
         }
 
         var now = DateTime.UtcNow;
-        var config = Store.LoadConfig();
+        var existing = Store.LoadState();
+        if (existing.Running)
+        {
+            if (mode != LockMode.None || existing.Mode == LockMode.None)
+            {
+                return new StartResult(false,
+                    $"A session is already active ({Describe(existing.Remaining)} left). There is no early exit.");
+            }
+
+            // Folder lock running, None requested: tighten in place.
+            var tightened = existing.Tighten(LockMode.None);
+            var extended = existing.Extend(now.AddMinutes(minutes));
+            if (tightened || extended) Store.SaveState(existing);
+            return new StartResult(true,
+                $"Tightened to None until {existing.EndUtc!.Value.ToLocalTime():HH:mm} local. No early exit.",
+                existing);
+        }
+
         var state = new SessionState
         {
             Active = true,
+            Mode = mode,
             StartedUtc = now,
             EndUtc = now.AddMinutes(minutes),
             DurationMinutes = minutes,
-            // Freeze the denylist NOW; live config edits won't affect this session.
+            // Freeze everything NOW; live config edits won't affect this session.
             FrozenDenylist = NormalizeAll(config.Denylist).ToList(),
-            FrozenVsCodeAllowedRoots = new List<string>(config.VsCodeAllowedRoots),
-            FrozenExplorerAllowedRoots = new List<string>(config.ExplorerAllowedRoots),
+            FrozenVsCodeAllowedRoots = RootsFor(mode, config.VsCodeAllowedRoots),
+            FrozenExplorerAllowedRoots = RootsFor(mode, config.ExplorerAllowedRoots),
+            FrozenTerminalGuiDenylist = NormalizeAll(config.TerminalGuiDenylist).ToList(),
+            FrozenTerminalShellDenylist = NormalizeAll(config.TerminalShellDenylist).ToList(),
+            FrozenNoneModeDenylist = NormalizeAll(config.NoneModeDenylist).ToList(),
         };
         Store.SaveState(state);
-        return new StartResult(true, $"Session started: {minutes} minute(s). No early exit.", state);
+        return new StartResult(true,
+            $"Session started: {minutes} minute(s), {mode.ToWord()} mode. No early exit.", state);
     }
+
+    /// <summary>
+    /// Freeze the allowlist for <paramref name="mode"/>. None keeps an empty list even if a
+    /// folder happens to be on file — the mode is what decides, not leftover config.
+    /// </summary>
+    public static List<string> RootsFor(LockMode mode, IEnumerable<string> configured) =>
+        mode == LockMode.None ? new List<string>() : new List<string>(configured);
 
     /// <summary>Strip an optional .exe and lower-case, for stable matching.</summary>
     public static string Normalize(string name)
@@ -57,4 +96,10 @@ public static class SessionManager
 
     public static IEnumerable<string> NormalizeAll(IEnumerable<string> names) =>
         names.Select(Normalize).Where(n => n.Length > 0).Distinct();
+
+    /// <summary>H:MM:SS once a lock runs an hour or longer (a nightly window), else MM:SS.</summary>
+    public static string Describe(TimeSpan r) =>
+        r.TotalHours >= 1
+            ? $"{(int)r.TotalHours}:{r.Minutes:00}:{r.Seconds:00}"
+            : $"{r.Minutes:00}:{r.Seconds:00}";
 }

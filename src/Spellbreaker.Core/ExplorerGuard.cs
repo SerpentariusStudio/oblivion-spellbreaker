@@ -25,12 +25,15 @@ public static class ExplorerGuard
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
+    /// <param name="allowedRoots">The session's frozen roots. <b>An empty collection means
+    /// "close every Explorer window"</b>, not "no restriction" — that is exactly what
+    /// <see cref="LockMode.None"/> is, and callers must therefore only call this while a
+    /// session is running. Getting this backwards would silently disable the whole guard on the
+    /// nights it matters most.</param>
     /// <param name="log">Audit sink. The tray has no write access to the SYSTEM-owned log,
     /// so it relays through the service's control pipe.</param>
     public static void Enforce(IReadOnlyCollection<string> allowedRoots, Action<string>? log = null)
     {
-        if (allowedRoots.Count == 0) return;
-
         try
         {
             var shellType = Type.GetTypeFromProgID("Shell.Application");

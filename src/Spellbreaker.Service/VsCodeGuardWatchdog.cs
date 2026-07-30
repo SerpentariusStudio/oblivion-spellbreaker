@@ -31,9 +31,21 @@ public static class VsCodeGuardWatchdog
     private static DateTime? _firstSeenUtc;
     private static int _consecutiveStale;
 
-    public static void Enforce(IReadOnlyCollection<string> allowedRoots)
+    /// <summary>
+    /// Only meaningful in <see cref="LockMode.Folder"/>. In <see cref="LockMode.None"/> there is
+    /// no folder for VS Code to legitimately show, so it is killed outright by
+    /// <see cref="TerminalEnforcer"/> (which also closes the integrated-terminal route around
+    /// the shell block) and demanding a heartbeat from a process being terminated on sight would
+    /// be meaningless.
+    /// </summary>
+    public static void Enforce(SessionState state)
     {
-        if (allowedRoots.Count == 0) return;
+        if (state.Mode != LockMode.Folder)
+        {
+            _firstSeenUtc = null;
+            _consecutiveStale = 0;
+            return;
+        }
 
         var codeProcesses = Process.GetProcessesByName("Code");
         try
