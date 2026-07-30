@@ -59,6 +59,20 @@ public sealed class SessionState
     /// </summary>
     public List<string> FrozenNoneModeDenylist { get; set; } = new();
 
+    /// <summary>
+    /// Blocked executables named by <b>full path</b>, resolved at arm time from the allowed
+    /// folder's rules (see <see cref="FolderBlocks"/>). Matched with
+    /// <see cref="PathRules.IsUnder"/>, so an entry naming a directory blocks everything beneath it.
+    /// Empty in <see cref="LockMode.None"/> — there is no allowed folder, and nothing runs anyway.
+    /// </summary>
+    public List<string> FrozenBlockedExePaths { get; set; } = new();
+
+    /// <summary>
+    /// Blocked executables named by <b>image name</b> (normalized, no extension), for entries
+    /// written without a path. Matched exactly like <see cref="FrozenDenylist"/>.
+    /// </summary>
+    public List<string> FrozenBlockedExeNames { get; set; } = new();
+
     [JsonIgnore]
     public TimeSpan Remaining =>
         EndUtc is { } end ? end - DateTime.UtcNow : TimeSpan.Zero;
@@ -86,6 +100,11 @@ public sealed class SessionState
             // populated would let a later read mistake this for a Folder lock.
             FrozenVsCodeAllowedRoots.Clear();
             FrozenExplorerAllowedRoots.Clear();
+
+            // The per-folder blocks go too: they belong to a folder that is no longer allowed, and
+            // None already forbids strictly more than any of them did.
+            FrozenBlockedExePaths.Clear();
+            FrozenBlockedExeNames.Clear();
         }
         return true;
     }

@@ -23,6 +23,9 @@ namespace Spellbreaker.Service;
 ///   "ROOT CLEAR"                    -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
 ///   "PLAN" / "PLAN STATUS"          -&gt;  human-readable active (and any pending) plan
 ///   "PLAN SET &lt;one-line JSON&gt;"      -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
+///   "BLOCK" / "BLOCK STATUS"        -&gt;  human-readable active (and any pending) exe blocks
+///   "BLOCK GET"                     -&gt;  the active blocks as one-line JSON, for the editor
+///   "BLOCK SET &lt;one-line JSON&gt;"     -&gt;  "OK &lt;message&gt;" | "ERR &lt;message&gt;"
 ///   "TERM &lt;pid,pid,...&gt;"            -&gt;  "OK"   (tray's interactive-shell report)
 ///   "LOG &lt;text&gt;"                    -&gt;  "OK"   (audit relay from the tray's guards)
 ///
@@ -104,6 +107,9 @@ public sealed class ControlPipeServer : BackgroundService
         // chopped up by a generic split, so they are routed on their prefix first.
         if (command.StartsWith("PLAN", StringComparison.OrdinalIgnoreCase))
             return DispatchPlan(command);
+
+        if (command.StartsWith("BLOCK", StringComparison.OrdinalIgnoreCase))
+            return DispatchBlock(command);
 
         if (command.StartsWith("ROOT", StringComparison.OrdinalIgnoreCase))
             return DispatchRoot(command);
@@ -189,6 +195,52 @@ public sealed class ControlPipeServer : BackgroundService
         var result = PlanManager.Request(planState, desired, DateTime.UtcNow);
         if (result.Ok) Store.SavePlan(planState);
         Log.Write($"PLAN SET '{desired}' -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
+        return (result.Ok ? "OK " : "ERR ") + result.Message;
+    }
+
+    /// <summary>
+    /// The per-folder exe blocks. Like <c>PLAN SET</c>, the whole map is submitted at once: the
+    /// anti-impulse rule is applied to the change as a whole, and accepting per-entry removals would
+    /// let an unblock slip through as a sequence of individually-innocent steps.
+    /// </summary>
+    private static string DispatchBlock(string command)
+    {
+        // Split into at most 3 tokens so a JSON payload keeps its internal spaces.
+        var tokens = command.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        var blockState = Store.LoadBlocks();
+
+        if (tokens.Length == 1 || tokens[1].Equals("STATUS", StringComparison.OrdinalIgnoreCase))
+        {
+            var s = $"BLOCK {blockState.Active}";
+            if (blockState.HasPending)
+                s += $"; pending '{blockState.Pending}' at " +
+                     $"{blockState.PendingEffectiveUtc!.Value.ToLocalTime():yyyy-MM-dd HH:mm}";
+            return s;
+        }
+
+        // The editor needs the exact active set to edit against, which the human-readable summary
+        // above deliberately isn't. The tray can read blocks.json directly, but going through the
+        // pipe keeps it working if the data dir's ACL ever tightens further.
+        if (tokens.Length == 2 && tokens[1].Equals("GET", StringComparison.OrdinalIgnoreCase))
+            return "OK " + JsonSerializer.Serialize(blockState.Active);
+
+        if (tokens.Length != 3 || !tokens[1].Equals("SET", StringComparison.OrdinalIgnoreCase))
+            return "ERR Usage: BLOCK [STATUS] | BLOCK GET | BLOCK SET <json>";
+
+        FolderBlocks? desired;
+        try
+        {
+            desired = JsonSerializer.Deserialize<FolderBlocks>(tokens[2], PlanJsonOpts);
+        }
+        catch (JsonException ex)
+        {
+            return "ERR Blocks are not valid JSON: " + ex.Message;
+        }
+        if (desired is null) return "ERR Blocks are empty.";
+
+        var result = BlockManager.Request(blockState, desired, DateTime.UtcNow);
+        if (result.Ok) Store.SaveBlocks(blockState);
+        Log.Write($"BLOCK SET '{desired}' -> {(result.Ok ? "OK" : "ERR")}: {result.Message}");
         return (result.Ok ? "OK " : "ERR ") + result.Message;
     }
 

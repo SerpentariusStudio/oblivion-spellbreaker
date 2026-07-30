@@ -75,11 +75,45 @@ public static class Store
         {
             if (!File.Exists(Constants.PlanFile)) return PlanState.Default();
             var json = File.ReadAllText(Constants.PlanFile);
-            return JsonSerializer.Deserialize<PlanState>(json) ?? PlanState.Default();
+            var state = JsonSerializer.Deserialize<PlanState>(json) ?? PlanState.Default();
+
+            // Repair rather than reject. A Folder row with no folder is what every such row looks
+            // like in a plan written before rows had folders; those become Undecided so they are
+            // inert and visible, instead of failing Validate() and dropping the whole schedule.
+            // Applied to Pending too — a staged change is a plan that will govern arming later.
+            state.Active.Normalize();
+            state.Pending?.Normalize();
+            return state;
         }
         catch
         {
             return PlanState.Default();
+        }
+    }
+
+    /// <summary>
+    /// Write back any repair <see cref="LoadPlan"/> performs, so the file on disk stops needing it.
+    /// Service-only, called once at startup: doing it here rather than inside the read keeps the
+    /// 500ms poll from rewriting the file, and keeps the read side usable by the unelevated tray
+    /// (which cannot write this file at all). Returns the entries that were changed, for logging.
+    /// </summary>
+    public static List<PlanEntry> MigratePlanIfNeeded()
+    {
+        try
+        {
+            if (!File.Exists(Constants.PlanFile)) return new List<PlanEntry>();
+
+            var state = JsonSerializer.Deserialize<PlanState>(File.ReadAllText(Constants.PlanFile));
+            if (state is null) return new List<PlanEntry>();
+
+            var changed = state.Active.Normalize();
+            changed.AddRange(state.Pending?.Normalize() ?? new List<PlanEntry>());
+            if (changed.Count > 0) SavePlan(state);
+            return changed;
+        }
+        catch
+        {
+            return new List<PlanEntry>();
         }
     }
 
@@ -138,6 +172,38 @@ public static class Store
         {
             return null;
         }
+    }
+
+    // ---- Per-folder exe blocks ------------------------------------------------------
+
+    /// <summary>
+    /// Read the per-folder exe blocks. Like the plan, a missing/unreadable file yields the default
+    /// (no blocks) <b>without</b> writing — the read-only tray must not try to create it.
+    /// </summary>
+    public static BlockState LoadBlocks()
+    {
+        try
+        {
+            if (!File.Exists(Constants.BlocksFile)) return BlockState.Default();
+            var json = File.ReadAllText(Constants.BlocksFile);
+            return JsonSerializer.Deserialize<BlockState>(json) ?? BlockState.Default();
+        }
+        catch
+        {
+            return BlockState.Default();
+        }
+    }
+
+    public static void SaveBlocks(BlockState blocks)
+    {
+        EnsureDataDir();
+        AtomicWrite(Constants.BlocksFile, JsonSerializer.Serialize(blocks, JsonOpts));
+    }
+
+    /// <summary>Materialize an empty block set on disk if none exists (service-only).</summary>
+    public static void SeedBlocksIfMissing()
+    {
+        if (!File.Exists(Constants.BlocksFile)) SaveBlocks(BlockState.Default());
     }
 
     /// <summary>Just enough of the v1 shape to read the one window out of it.</summary>

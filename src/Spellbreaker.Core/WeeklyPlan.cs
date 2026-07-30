@@ -21,7 +21,23 @@ public sealed class PlanEntry
     /// <summary>Local end time. Wraps into the next day when ≤ <see cref="StartLocal"/>.</summary>
     public TimeOnly EndLocal { get; set; }
 
-    public LockMode Mode { get; set; } = LockMode.None;
+    /// <summary>
+    /// Defaults to <see cref="LockMode.Undecided"/> so a freshly added row enforces nothing until
+    /// it is deliberately given a mode. The previous default was <see cref="LockMode.None"/>, which
+    /// meant clicking "Add window" and walking away scheduled a blackout.
+    /// </summary>
+    public LockMode Mode { get; set; } = LockMode.Undecided;
+
+    /// <summary>
+    /// The folder this window confines you to, for <see cref="LockMode.Folder"/> rows. Required on
+    /// those and rejected on the others by <see cref="WeeklyPlan.Validate"/>.
+    ///
+    /// <para>Each row carries its own, rather than sharing the manual pick in
+    /// <see cref="Config.VsCodeAllowedRoots"/>. That pick is cleared at the end of every session by
+    /// design, so a scheduled Folder window could essentially never find one waiting for it — the
+    /// reason such windows used to arm as None instead.</para>
+    /// </summary>
+    public string? Folder { get; set; }
 
     /// <summary>
     /// How long the window runs. Equal start/end is rejected at edit time rather than treated
@@ -33,10 +49,16 @@ public sealed class PlanEntry
             ? EndLocal - StartLocal
             : TimeSpan.FromDays(1) - (StartLocal - EndLocal);
 
-    public PlanEntry Clone() => new() { Day = Day, StartLocal = StartLocal, EndLocal = EndLocal, Mode = Mode };
+    public PlanEntry Clone() =>
+        new() { Day = Day, StartLocal = StartLocal, EndLocal = EndLocal, Mode = Mode, Folder = Folder };
 
-    public override string ToString() =>
-        $"{ShortDay(Day)} {StartLocal:HH\\:mm}-{EndLocal:HH\\:mm} {Mode.ToWord()}";
+    public override string ToString()
+    {
+        var text = $"{ShortDay(Day)} {StartLocal:HH\\:mm}-{EndLocal:HH\\:mm} {Mode.ToWord()}";
+        return Mode == LockMode.Folder && !string.IsNullOrWhiteSpace(Folder)
+            ? text + $" ({Path.GetFileName(Folder.TrimEnd('\\', '/'))})"
+            : text;
+    }
 
     public static string ShortDay(DayOfWeek day) => day switch
     {
@@ -121,6 +143,10 @@ public sealed class WeeklyPlan
     /// Rejects a plan that cannot be enforced coherently. Deliberately permissive about
     /// overlaps — "strictest wins" handles those — and strict about zero-length windows,
     /// which would otherwise silently mean either "never" or "always".
+    ///
+    /// <para>A <see cref="LockMode.Folder"/> row <b>must</b> name a usable folder. Rejecting that
+    /// here, at edit time, is what replaced arming it as None at run time: the mistake now fails
+    /// loudly in the editor instead of quietly becoming a blackout hours later.</para>
     /// </summary>
     public string? Validate()
     {
@@ -129,14 +155,47 @@ public sealed class WeeklyPlan
 
         foreach (var e in Entries)
         {
+            var where = $"{PlanEntry.ShortDay(e.Day)} {e.StartLocal:HH\\:mm}";
             if (e.StartLocal == e.EndLocal)
                 return $"{PlanEntry.ShortDay(e.Day)}: start and end must differ ({e.StartLocal:HH\\:mm}).";
             if (!Enum.IsDefined(e.Day))
                 return $"Invalid day of week: {(int)e.Day}.";
             if (!Enum.IsDefined(e.Mode))
-                return $"Invalid mode on {PlanEntry.ShortDay(e.Day)} {e.StartLocal:HH\\:mm}.";
+                return $"Invalid mode on {where}.";
+
+            if (e.Mode == LockMode.Folder)
+            {
+                if (RootsManager.ValidateFolder(e.Folder, out _) is { } problem)
+                    return $"{where} (folder mode): {problem}";
+            }
+            else if (!string.IsNullOrWhiteSpace(e.Folder))
+            {
+                return $"{where} is {e.Mode.ToWord()} mode, which allows no folder — clear it.";
+            }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Repair shapes that are legal JSON but not legal plans, in place. Today that is one case: a
+    /// <see cref="LockMode.Folder"/> row with no folder, which is what every such row looks like in
+    /// a plan written before rows had folders. Those become
+    /// <see cref="LockMode.Undecided"/> — inert, and visible in the editor as needing a decision.
+    ///
+    /// <para>Called on load rather than on save, so an existing plan.json is fixed on the way in
+    /// instead of being rejected wholesale (which would silently fall back to the default plan and
+    /// discard the user's real schedule). Returns the entries it changed, for logging.</para>
+    /// </summary>
+    public List<PlanEntry> Normalize()
+    {
+        var changed = new List<PlanEntry>();
+        foreach (var e in Entries)
+        {
+            if (e.Mode != LockMode.Folder || !string.IsNullOrWhiteSpace(e.Folder)) continue;
+            e.Mode = LockMode.Undecided;
+            changed.Add(e);
+        }
+        return changed;
     }
 
     public override string ToString()
@@ -197,23 +256,49 @@ public static class PlanMath
     /// mode partway through. A planned loosening therefore doesn't happen mid-lock — that is
     /// the chosen semantics, not an oversight.</para>
     /// </summary>
-    public static bool TryCurrentWindow(WeeklyPlan plan, DateTime nowLocal, out LockMode mode, out DateTime endLocal)
+    public static bool TryCurrentWindow(
+        WeeklyPlan plan, DateTime nowLocal, out LockMode mode, out DateTime endLocal, out List<string> folders)
     {
         mode = LockMode.Folder;
         endLocal = default;
+        folders = new List<string>();
         if (!plan.Enabled) return false;
 
         var found = false;
+        var covering = new List<PlanEntry>();
+
         foreach (var (start, end, entry) in Occurrences(plan, nowLocal))
         {
             if (nowLocal < start || nowLocal >= end) continue;
+            if (!entry.Mode.Locks()) continue; // Undecided rows are inert — see LockMode.Undecided
 
             mode = found ? LockModes.Strictest(mode, entry.Mode) : entry.Mode;
             if (!found || end > endLocal) endLocal = end;
             found = true;
+            covering.Add(entry);
         }
-        return found;
+        if (!found) return false;
+
+        // Folders only mean anything if Folder is the mode that won: None allows none at all, and
+        // leaving them populated would let a later read mistake the blackout for a Folder lock.
+        if (mode == LockMode.Folder)
+            folders = FoldersOf(covering);
+
+        return true;
     }
+
+    /// <summary>
+    /// The union of the Folder-mode folders among <paramref name="entries"/>, de-duplicated. A
+    /// union rather than an intersection because the guards already take a list of roots
+    /// (<see cref="PathRules.IsUnder"/> tests against a collection), so two overlapping Folder
+    /// windows naturally allow both of their folders for as long as they overlap.
+    /// </summary>
+    private static List<string> FoldersOf(IEnumerable<PlanEntry> entries) =>
+        entries
+            .Where(e => e.Mode == LockMode.Folder && !string.IsNullOrWhiteSpace(e.Folder))
+            .Select(e => e.Folder!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     /// <summary>
     /// The next window to <i>open</i> at or after <paramref name="nowLocal"/>, for the tray's
@@ -232,6 +317,7 @@ public static class PlanMath
         foreach (var (start, _, entry) in Occurrences(plan, nowLocal, daysBack: 1, daysForward: 14))
         {
             if (start < nowLocal) continue;
+            if (!entry.Mode.Locks()) continue; // nothing to warn about; nothing will arm
             if (found && start > startLocal) continue;
 
             // Same instant, two windows: warn about the stricter one.
@@ -294,16 +380,74 @@ public static class PlanMath
     }
 
     /// <summary>
+    /// The folders allowed at every minute of the week, parallel to
+    /// <see cref="CoverageByMinute"/>. Only populated where the winning rank is Folder — at an
+    /// unlocked or None minute there is no such thing as an allowed folder.
+    /// </summary>
+    public static List<string>?[] FoldersByMinute(WeeklyPlan plan)
+    {
+        var coverage = CoverageByMinute(plan);
+        var folders = new List<string>?[MinutesPerWeek];
+        if (!plan.Enabled) return folders;
+
+        foreach (var entry in plan.Entries)
+        {
+            if (entry.Mode != LockMode.Folder || string.IsNullOrWhiteSpace(entry.Folder)) continue;
+            if (entry.StartLocal == entry.EndLocal) continue;
+
+            var startMinute = WeekIndex(entry.Day) * MinutesPerDay
+                              + entry.StartLocal.Hour * 60 + entry.StartLocal.Minute;
+            var length = (int)entry.Duration.TotalMinutes;
+
+            for (var i = 0; i < length; i++)
+            {
+                var slot = (startMinute + i) % MinutesPerWeek;
+                // A stricter window overlaps here and wins the minute outright, so this row's
+                // folder is not allowed during it.
+                if (coverage[slot] != (int)LockMode.Folder) continue;
+
+                (folders[slot] ??= new List<string>()).Add(entry.Folder!);
+            }
+        }
+        return folders;
+    }
+
+    /// <summary>
     /// True if <paramref name="candidate"/> is at least as strict as <paramref name="current"/>
     /// at <b>every</b> minute of the week — i.e. the change only ever adds enforcement. This is
     /// the exact test the plan's change control uses to decide immediate vs. delayed.
+    ///
+    /// <para>Rank alone is not enough once rows carry folders: swapping a Folder window's folder
+    /// leaves every rank identical while changing what you are allowed to open, so a
+    /// same-rank minute is additionally required to <b>narrow</b> — every folder the candidate
+    /// allows must sit inside one the current plan already allowed. Pointing a window at a
+    /// subfolder is therefore immediate; pointing it at a sibling, a parent, or anything unrelated
+    /// waits out the delay, which is what stops a Folder night being defanged just before it
+    /// opens.</para>
     /// </summary>
     public static bool IsAtLeastAsStrict(WeeklyPlan candidate, WeeklyPlan current)
     {
         var a = CoverageByMinute(candidate);
         var b = CoverageByMinute(current);
+
+        List<string>?[]? aFolders = null, bFolders = null;
+
         for (var i = 0; i < MinutesPerWeek; i++)
+        {
             if (a[i] < b[i]) return false;
+            if (a[i] != b[i] || a[i] != (int)LockMode.Folder) continue;
+
+            // Built lazily: most plans have no same-rank Folder minute to compare at all.
+            aFolders ??= FoldersByMinute(candidate);
+            bFolders ??= FoldersByMinute(current);
+
+            var allowedNow = bFolders[i];
+            var allowedThen = aFolders[i];
+            if (allowedThen is null || allowedThen.Count == 0) continue; // allows nothing: stricter
+            if (allowedNow is null || allowedNow.Count == 0) return false; // was nothing, now something
+
+            if (allowedThen.Any(f => !PathRules.IsUnder(f, allowedNow))) return false;
+        }
         return true;
     }
 

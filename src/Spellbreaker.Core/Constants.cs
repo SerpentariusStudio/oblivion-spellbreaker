@@ -27,6 +27,13 @@ public static class Constants
     public const int PlanChangeDelayHours = 24;
 
     /// <summary>
+    /// Anti-impulse delay before a per-folder exe block is <i>removed</i>. Adding one is immediate.
+    /// Separate from <see cref="PlanChangeDelayHours"/> only because it governs a different file;
+    /// the reasoning, and the value, are the same. See <see cref="BlockManager"/>.
+    /// </summary>
+    public const int BlockChangeDelayHours = 24;
+
+    /// <summary>
     /// How long the service trusts the tray's report of which processes own a visible window.
     /// The tray republishes it every poll, so anything older means the tray is gone and the
     /// shell part of the terminal block simply stops matching — it must never act on a stale
@@ -51,6 +58,9 @@ public static class Constants
 
     /// <summary>Recurring weekly plan. SYSTEM-owned; changed only via the service.</summary>
     public static string PlanFile => Path.Combine(DataDir, "plan.json");
+
+    /// <summary>Per-folder exe blocks. SYSTEM-owned; changed only via the service.</summary>
+    public static string BlocksFile => Path.Combine(DataDir, "blocks.json");
 
     /// <summary>
     /// The v1 single-nightly-window schedule, superseded by <see cref="PlanFile"/>. Only read

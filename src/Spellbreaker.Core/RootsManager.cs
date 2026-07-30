@@ -28,23 +28,39 @@ public static class RootsManager
                 : "Can't change the allowed folder during an active session.");
         }
 
-        string full;
-        try { full = Path.GetFullPath(path); }
-        catch (Exception ex) { return new SetResult(false, $"Invalid path: {ex.Message}"); }
-
-        if (!Directory.Exists(full))
-            return new SetResult(false, $"Folder does not exist: {full}");
-
-        // A drive root would allow the whole disk, which is indistinguishable from having no
-        // restriction at all — the one shape of "allowed folder" that defeats the feature.
-        if (Path.GetPathRoot(full)?.TrimEnd('\\') == full.TrimEnd('\\'))
-            return new SetResult(false, $"'{full}' is a whole drive — pick a folder inside it.");
+        if (ValidateFolder(path, out var full) is { } problem)
+            return new SetResult(false, problem);
 
         var config = Store.LoadConfig();
         config.VsCodeAllowedRoots = new List<string> { full };
         config.ExplorerAllowedRoots = new List<string> { full };
         Store.SaveConfig(config);
         return new SetResult(true, $"Allowed folder: {full}");
+    }
+
+    /// <summary>
+    /// The rules an allowed folder has to satisfy, wherever it came from — the manual pick here or
+    /// a weekly-plan row (see <see cref="WeeklyPlan.Validate"/>). Returns null when
+    /// <paramref name="path"/> is acceptable, and its absolute form in <paramref name="full"/>;
+    /// otherwise a message explaining the refusal.
+    /// </summary>
+    public static string? ValidateFolder(string? path, out string full)
+    {
+        full = "";
+        if (string.IsNullOrWhiteSpace(path)) return "No folder given.";
+
+        try { full = Path.GetFullPath(path); }
+        catch (Exception ex) { return $"Invalid path: {ex.Message}"; }
+
+        if (!Directory.Exists(full))
+            return $"Folder does not exist: {full}";
+
+        // A drive root would allow the whole disk, which is indistinguishable from having no
+        // restriction at all — the one shape of "allowed folder" that defeats the feature.
+        if (Path.GetPathRoot(full)?.TrimEnd('\\') == full.TrimEnd('\\'))
+            return $"'{full}' is a whole drive — pick a folder inside it.";
+
+        return null;
     }
 
     /// <summary>

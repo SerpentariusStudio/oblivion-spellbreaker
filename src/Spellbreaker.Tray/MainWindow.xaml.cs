@@ -73,6 +73,7 @@ public partial class MainWindow : Window
             RootsInfo.Text = root is null ? "Allowed folder: (none)" : $"Allowed folder: {FolderLabel(root)}";
             PickFolderButton.IsEnabled = true;
             ClearFolderButton.IsEnabled = root is not null;
+            BlockedExesButton.IsEnabled = root is not null;
 
             // Folder mode with nothing picked is not startable — that is the whole point of
             // clearing the pick at the end of every session, so make the reason visible rather
@@ -157,6 +158,25 @@ public partial class MainWindow : Window
     {
         StatusText.Text = "";
         Report(PipeClient.Send("ROOT CLEAR"));
+        Refresh();
+    }
+
+    /// <summary>
+    /// Edit the blocked exes for the folder currently picked. Same folder-keyed list the weekly plan
+    /// editor reaches, so a block set up for a scheduled window also applies to a manual session in
+    /// that folder — and vice versa.
+    /// </summary>
+    private void OnBlockedExesClick(object sender, RoutedEventArgs e)
+    {
+        StatusText.Text = "";
+
+        if (RootsManager.Current() is not { } folder)
+        {
+            StatusText.Text = "Pick a folder first — blocks belong to a folder.";
+            return;
+        }
+
+        new BlockEditorWindow(folder) { Owner = this }.ShowDialog();
         Refresh();
     }
 

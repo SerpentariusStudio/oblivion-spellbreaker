@@ -26,6 +26,8 @@
                             Padding="6,2" FontSize="10" Click="OnPickFolderClick"/>
                     <Button x:Name="ClearFolderButton" Content="Clear"
                             Padding="6,2" FontSize="10" Margin="4,0,0,0" Click="OnClearFolderClick"/>
+                    <Button x:Name="BlockedExesButton" Content="Blocked exes…"
+                            Padding="6,2" FontSize="10" Margin="4,0,0,0" Click="OnBlockedExesClick"/>
                 </StackPanel>
 
                 <TextBlock Text="Mode" Foreground="#AAFFFFFF"

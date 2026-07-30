@@ -83,10 +83,14 @@ public static class PlanManager
     {
         if (a.Enabled != b.Enabled || a.Entries.Count != b.Entries.Count) return false;
 
-        static IEnumerable<(DayOfWeek, TimeOnly, TimeOnly, LockMode)> Key(WeeklyPlan p) =>
+        // The folder is part of the identity of a row: without it, repointing a window at a
+        // different folder would read as "no change" and never be applied at all.
+        static IEnumerable<(DayOfWeek, TimeOnly, TimeOnly, LockMode, string)> Key(WeeklyPlan p) =>
             p.Entries
-                .Select(e => (e.Day, e.StartLocal, e.EndLocal, e.Mode))
-                .OrderBy(t => t.Day).ThenBy(t => t.StartLocal).ThenBy(t => t.EndLocal).ThenBy(t => t.Mode);
+                .Select(e => (e.Day, e.StartLocal, e.EndLocal, e.Mode,
+                    Folder: (e.Folder ?? "").TrimEnd('\\', '/').ToLowerInvariant()))
+                .OrderBy(t => t.Day).ThenBy(t => t.StartLocal).ThenBy(t => t.EndLocal)
+                .ThenBy(t => t.Mode).ThenBy(t => t.Folder, StringComparer.Ordinal);
 
         return Key(a).SequenceEqual(Key(b));
     }

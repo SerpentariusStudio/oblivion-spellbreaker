@@ -119,5 +119,10 @@ Write-Host "Weekly plan is ON by default: every night 17:00-05:00 in NONE mode (
 Write-Host "  None mode = no folder allowed, no terminal, no VS Code. Edit it in the tray." -ForegroundColor Green
 Write-Host "  Tightening applies immediately; anything that weakens the plan waits 24h and never" -ForegroundColor Green
 Write-Host "  cuts the current night short. An existing schedule.json is migrated automatically." -ForegroundColor Green
-Write-Host "There is NO allowed folder by default, and the pick is cleared when each session ends," -ForegroundColor Green
-Write-Host "  so a folder-mode session cannot start until you choose one in the tray." -ForegroundColor Green
+Write-Host "There is NO allowed folder by default for MANUAL sessions, and the pick is cleared when" -ForegroundColor Green
+Write-Host "  each session ends, so one cannot start until you choose a folder in the tray." -ForegroundColor Green
+Write-Host "Scheduled folder windows carry their OWN folder instead - set it per row in the plan" -ForegroundColor Green
+Write-Host "  editor. A row with no folder is 'undecided' and enforces nothing, rather than" -ForegroundColor Green
+Write-Host "  blacking out. Folderless folder-rows from an older plan are converted on first start." -ForegroundColor Green
+Write-Host "Per-folder blocked exes live in $dataDir\blocks.json (tray: 'Blocked exes...')." -ForegroundColor Green
+Write-Host "  Adding a block applies now; removing one waits 24h." -ForegroundColor Green

@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
 using System.Text.Json;
 using System.Windows;
 using Spellbreaker.Core;
+using WinForms = System.Windows.Forms;
 
 namespace Spellbreaker.Tray;
 
@@ -25,13 +27,43 @@ public partial class PlanEditorWindow : Window
     /// One grid row. Strings rather than <see cref="TimeOnly"/>/<see cref="LockMode"/> so a
     /// half-typed "1" in the Start box is just an invalid row on Apply instead of a binding
     /// error the user cannot see or act on.
+    ///
+    /// <para><see cref="INotifyPropertyChanged"/> is needed for one reason: the folder is set from
+    /// code-behind (a browse dialog) rather than typed into a cell, so without notification the grid
+    /// would keep showing the old folder while the model held the new one.</para>
     /// </summary>
-    public sealed class Row
+    public sealed class Row : INotifyPropertyChanged
     {
+        private string? _folder;
+
         public string Day { get; set; } = "mon";
         public string Start { get; set; } = "17:00";
         public string End { get; set; } = "05:00";
-        public string Mode { get; set; } = "none";
+
+        /// <summary>
+        /// Defaults to undecided — a new row must be given a mode deliberately. It used to default
+        /// to "none", which meant adding a row and leaving it scheduled a blackout.
+        /// </summary>
+        public string Mode { get; set; } = "undecided";
+
+        public string? Folder
+        {
+            get => _folder;
+            set
+            {
+                _folder = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Folder)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FolderLabel)));
+            }
+        }
+
+        /// <summary>Leaf folder name for the cell; the full path is the cell's tooltip.</summary>
+        public string FolderLabel =>
+            string.IsNullOrWhiteSpace(Folder)
+                ? "(none)"
+                : System.IO.Path.GetFileName(Folder.TrimEnd('\\', '/'));
+
+        public event PropertyChangedEventHandler? PropertyChanged;
     }
 
     private static readonly JsonSerializerOptions PlanJsonOpts = new() { WriteIndented = false };
@@ -76,6 +108,7 @@ public partial class PlanEditorWindow : Window
                     Start = entry.StartLocal.ToString("HH\\:mm"),
                     End = entry.EndLocal.ToString("HH\\:mm"),
                     Mode = entry.Mode.ToWord(),
+                    Folder = entry.Folder,
                 });
             }
         }
@@ -140,6 +173,71 @@ public partial class PlanEditorWindow : Window
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
+    // ---- per-row folder and blocks ---------------------------------------------------
+
+    /// <summary>
+    /// Pick the folder for the row whose "…" button was clicked. Reached from the cell template, so
+    /// the row comes from the button's DataContext rather than the grid's selection — clicking a
+    /// button inside a cell does not necessarily select that row first.
+    /// </summary>
+    private void OnPickRowFolderClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not Row row) return;
+        StatusText.Text = "";
+
+        using var dlg = new WinForms.FolderBrowserDialog
+        {
+            Description = "Pick the folder this window confines you to",
+            UseDescriptionForTitle = true,
+            SelectedPath = string.IsNullOrWhiteSpace(row.Folder) ? "" : row.Folder,
+        };
+        if (dlg.ShowDialog() != WinForms.DialogResult.OK) return;
+
+        row.Folder = dlg.SelectedPath;
+
+        // Picking a folder is only meaningful for a folder-mode row, and doing it is a clear
+        // statement of intent — so promote an undecided row rather than making the user set the mode
+        // separately and wonder why the folder had no effect.
+        if (!string.Equals(row.Mode, "folder", StringComparison.OrdinalIgnoreCase))
+        {
+            row.Mode = "folder";
+            Rows.Items.Refresh();
+            StatusText.Foreground = System.Windows.Media.Brushes.LightGreen;
+            StatusText.Text = "Row switched to folder mode, since it now names a folder.";
+        }
+    }
+
+    private void OnClearRowFolderClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not Row row) return;
+        StatusText.Text = "";
+        row.Folder = null;
+    }
+
+    /// <summary>
+    /// Edit the blocked-exe list for the selected row's folder. Keyed by folder, so this is the same
+    /// list every other row (and every manual session) pointing at that folder will see.
+    /// </summary>
+    private void OnBlockedExesClick(object sender, RoutedEventArgs e)
+    {
+        Rows.CommitEdit();
+        StatusText.Foreground = System.Windows.Media.Brushes.IndianRed;
+        StatusText.Text = "";
+
+        if (Rows.SelectedItem is not Row row)
+        {
+            StatusText.Text = "Select a row first — blocks belong to that row's folder.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(row.Folder))
+        {
+            StatusText.Text = "That row has no folder yet — pick one, then set its blocked exes.";
+            return;
+        }
+
+        new BlockEditorWindow(row.Folder) { Owner = this }.ShowDialog();
+    }
+
     /// <summary>
     /// Turn the grid into a <see cref="WeeklyPlan"/>, reporting the first bad row rather than
     /// silently skipping it — a dropped row is a night that quietly stops being enforced.
@@ -169,7 +267,7 @@ public partial class PlanEditorWindow : Window
             }
             if (!LockModes.TryParse(row.Mode, out var mode))
             {
-                problem = $"Row {i + 1}: mode must be 'folder' or 'none'.";
+                problem = $"Row {i + 1}: mode must be 'undecided', 'folder' or 'none'.";
                 return false;
             }
             if (start == end)
@@ -177,8 +275,28 @@ public partial class PlanEditorWindow : Window
                 problem = $"Row {i + 1}: start and end must differ (a zero-length window means nothing).";
                 return false;
             }
+            if (mode == LockMode.Folder && string.IsNullOrWhiteSpace(row.Folder))
+            {
+                // The whole point of the Undecided mode: this used to be accepted and then armed as
+                // a blackout hours later. Now it cannot leave the editor.
+                problem = $"Row {i + 1}: folder mode needs a folder — pick one with '…', " +
+                          "or set the row to undecided.";
+                return false;
+            }
+            if (mode != LockMode.Folder && !string.IsNullOrWhiteSpace(row.Folder))
+            {
+                problem = $"Row {i + 1}: {mode.ToWord()} mode allows no folder — clear it with '✕'.";
+                return false;
+            }
 
-            plan.Entries.Add(new PlanEntry { Day = day, StartLocal = start, EndLocal = end, Mode = mode });
+            plan.Entries.Add(new PlanEntry
+            {
+                Day = day,
+                StartLocal = start,
+                EndLocal = end,
+                Mode = mode,
+                Folder = mode == LockMode.Folder ? row.Folder!.Trim() : null,
+            });
         }
 
         if (plan.Validate() is { } invalid) { problem = invalid; return false; }

@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
         Title="Spellbreaker — weekly plan"
-        Width="520" Height="520"
+        Width="700" Height="540"
         Background="#FF1B1B22"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
@@ -19,7 +19,10 @@
             <sys:String>sat</sys:String>
             <sys:String>sun</sys:String>
         </x:Array>
+        <!-- "undecided" first: it is what a new row starts as, so a half-finished row enforces
+             nothing instead of scheduling a blackout. -->
         <x:Array x:Key="Modes" Type="sys:String">
+            <sys:String>undecided</sys:String>
             <sys:String>none</sys:String>
             <sys:String>folder</sys:String>
         </x:Array>
@@ -40,7 +43,7 @@
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" TextWrapping="Wrap" FontSize="11" Foreground="#AAFFFFFF"
-                   Text="Each row is one recurring lock window. A window whose end is at or before its start wraps past midnight into the next day, and belongs to the day it starts on. Overlapping windows resolve to the strictest mode."/>
+                   Text="Each row is one recurring lock window. A window whose end is at or before its start wraps past midnight into the next day, and belongs to the day it starts on. Overlapping windows resolve to the strictest mode. A folder-mode row must name its own folder; an undecided row enforces nothing."/>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,10,0,6">
             <CheckBox x:Name="EnabledBox" Content="Plan enabled" Foreground="#DDFFFFFF"
@@ -48,6 +51,8 @@
             <Button Content="Add window" Margin="16,0,0,0" Padding="8,3" Click="OnAddClick"/>
             <Button Content="Remove selected" Margin="6,0,0,0" Padding="8,3" Click="OnRemoveClick"/>
             <Button Content="Reset to default" Margin="6,0,0,0" Padding="8,3" Click="OnResetClick"/>
+            <Button Content="Blocked exes…" Margin="6,0,0,0" Padding="8,3" Click="OnBlockedExesClick"
+                    ToolTip="Executables forbidden while the selected row's folder is the allowed one"/>
         </StackPanel>
 
         <DataGrid x:Name="Rows" Grid.Row="2"
@@ -68,6 +73,25 @@
                 <DataGridComboBoxColumn Header="Mode" Width="100"
                                         ItemsSource="{StaticResource Modes}"
                                         SelectedValueBinding="{Binding Mode, UpdateSourceTrigger=PropertyChanged}"/>
+                <!-- Each folder-mode row carries its own folder. Picked here rather than inherited
+                     from the tray's manual pick, which is wiped at the end of every session. -->
+                <DataGridTemplateColumn Header="Folder (folder mode only)" Width="*">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <DockPanel LastChildFill="True">
+                                <Button DockPanel.Dock="Right" Content="…" Width="24" Padding="0"
+                                        ToolTip="Pick this window's folder"
+                                        Click="OnPickRowFolderClick"/>
+                                <Button DockPanel.Dock="Right" Content="✕" Width="24" Padding="0"
+                                        Margin="0,0,2,0" ToolTip="Clear this window's folder"
+                                        Click="OnClearRowFolderClick"/>
+                                <TextBlock Text="{Binding FolderLabel}" VerticalAlignment="Center"
+                                           Margin="4,0,4,0" TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding Folder}"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
             </DataGrid.Columns>
         </DataGrid>
 

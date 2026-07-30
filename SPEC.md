@@ -106,18 +106,37 @@ session:
 
 ### 4.1 Modes
 
-A lock runs in one of two modes. The numeric ordering is the **strictness ordering** and is
-compared directly, since both the overlap rule and the plan's change control are comparisons
-on it.
+A lock runs in one of two modes; a third value exists for a plan row that has not been decided
+yet. The numeric ordering is the **strictness ordering** and is compared directly, since both the
+overlap rule and the plan's change control are comparisons on it.
 
-| Mode | Folders | Terminal | VS Code | Denylist |
-|------|---------|----------|---------|----------|
-| **Folder** | the one picked folder, in VS Code + Explorer | allowed | confined to the folder by the guard extension | enforced |
-| **None** | none at all — every Explorer window closes | **killed** | **killed outright** | enforced |
+| Mode | Folders | Terminal | VS Code | Denylist | Blocked exes |
+|------|---------|----------|---------|----------|--------------|
+| **Undecided** (0) | — nothing arms — | — | — | — | — |
+| **Folder** (1) | the folder the window (or the manual pick) names, in VS Code + Explorer | allowed | confined to the folder by the guard extension | enforced | the folder's list enforced |
+| **None** (2) | none at all — every Explorer window closes | **killed** | **killed outright** | enforced | n/a |
 
 - **A lock only ever tightens.** `Folder → None` can happen mid-lock (a None window opening
   over a running Folder session, or a manual None start); `None → Folder` cannot happen at
   all before expiry. The deadline likewise only ever moves later.
+- **Undecided is inert, and is the default for a new plan row.** It never arms, never warns, and
+  contributes nothing to plan coverage; rank 0 deliberately coincides with `Rank(null)`, so an
+  Undecided row and an uncovered minute are the same thing to the comparison. It cannot be started
+  manually — there is nothing for it to enforce.
+
+  It exists because the fail-toward-enforcement alternative was worse in practice. A row set to
+  Folder with no folder chosen used to arm as **None** on the reasoning that "Folder with nothing
+  allowed" and "None" restrict the same folders, so the only question was the terminal and
+  answering "yes" would reward forgetting. But the manual pick is cleared at every session end
+  (§4.3), so a scheduled Folder window could essentially *never* find one waiting — making the
+  degradation the norm rather than the exception, and turning a half-finished Thursday row into a
+  seven-hour blackout. The corrected rule: incompleteness gets its own inert state, a Folder row
+  without a folder is refused at edit time, and if one somehow reaches arm time anyway the window
+  is **skipped, not downgraded**. An absent lock is visible and costs one unenforced window; a
+  blackout nobody chose costs the day's work.
+
+  Softening a real window to Undecided is a weakening like any other and waits out the delay, so
+  this is not an escape hatch.
 - **Terminal blocking (None only)** is split in two, because `powershell.exe` and `cmd.exe`
   are not only yours — scheduled tasks, installers and Windows maintenance run them
   headlessly all day, and killing those indiscriminately breaks the machine rather than the
@@ -167,10 +186,13 @@ A window *arms* an ordinary session — it is not a separate enforcement path:
   loosening mid-lock therefore does not happen; that is the chosen semantics, not an oversight.
 - If a session is already running when a window opens, the window **tightens the mode** and
   **extends the end-time** — it never shortens or loosens a lock.
-- **A Folder window with no folder picked arms as None**, and cannot be rescued mid-window.
-  Fail toward enforcement: "Folder mode with nothing allowed" and "None" restrict the same
-  folders, so the only difference is whether the terminal survives, and answering that with
-  "yes, because you forgot to pick" would reward forgetting.
+- **Each row carries its own folder** (`PlanEntry.Folder`), used directly at arm time rather than
+  the manual pick from §4.3 — which is cleared at every session end and so is never there when a
+  scheduled window opens. Two overlapping Folder windows allow the **union** of their folders for
+  the overlap; the guards already accept a list of roots, so this needs no special case.
+- **A Folder row must name a usable folder**, enforced at edit time. One that reaches arm time
+  without one (a hand-edited file, or a folder deleted since) is **skipped with a log line**, not
+  downgraded to None — see §4.1 for why that inverted the earlier rule.
 - Windows exceed the manual `MAX_SESSION_MINUTES` cap, so the scheduler writes state directly
   rather than going through the capped manual-start path. The cap still guards *typed* entry —
   it is a fat-finger guard, not a ceiling on deliberate schedules.
@@ -182,16 +204,23 @@ ACL-locked data dir (`plan.json`, Users read-only), so the interactive user cann
 directly. Changes go through the service, which applies one rule: *you can add enforcement now,
 but only remove it on a delay.*
 
-With per-day windows and two modes, "does this change weaken anything?" is no longer a glance
+With per-day windows and three modes, "does this change weaken anything?" is no longer a glance
 at a boolean, so it is answered exactly: the current and requested plans are compared **minute
-by minute across the whole week** (`PlanMath.IsAtLeastAsStrict`, ranking unlocked < Folder <
-None).
+by minute across the whole week** (`PlanMath.IsAtLeastAsStrict`, ranking Undecided/unlocked <
+Folder < None).
 
 - A change that is at least as strict at **every** minute applies **immediately** — tightening
   a window, adding one, raising Folder to None, or enabling a disabled plan.
 - Anything else is **staged** and takes effect only after `PLAN_CHANGE_DELAY_HOURS` (currently
-  **24h**) — shortening, deleting, shifting, softening to Folder, or disabling. It never affects
-  a window already armed, which lives in the frozen session state rather than in the plan.
+  **24h**) — shortening, deleting, shifting, softening to Folder or Undecided, or disabling. It
+  never affects a window already armed, which lives in the frozen session state rather than in
+  the plan.
+- **Rank alone is not sufficient once rows carry folders.** Repointing a Folder window changes
+  what you may open while leaving every rank identical, so a same-rank Folder minute additionally
+  requires the candidate to **narrow**: every folder it allows must sit inside one the current plan
+  already allowed (`PathRules.IsUnder`). Pointing a window at a subfolder is therefore immediate;
+  a sibling, a parent, or anything unrelated is staged. Without this, "repoint Thursday at the
+  games folder at 06:00" would have been a legal instant edit.
 - A single weakened minute anywhere in the week stages the **whole** change, so a weakening
   cannot be smuggled past the check by pairing it with a tightening elsewhere.
 - Applying a tightening change **discards** any staged weakening: it was staged against a plan
@@ -204,11 +233,18 @@ that same window on all seven days, in None mode. Migrating rather than defaulti
 because the two can differ — a user who had moved the window to 20:00–06:00 would otherwise
 silently get 17:00–05:00 back.
 
+Likewise, a plan written **before rows carried folders** has every Folder row appear folderless.
+Those are rewritten to Undecided once at startup. Repairing on load rather than rejecting matters
+for the same reason: a plan that fails `Validate()` wholesale would fall back to the default and
+silently discard the user's real schedule.
+
 ### 4.3 The allowed folder
 
-Exactly **one** folder may be allowed, there is **no default**, and the pick is **cleared every
-time a session ends**. All three are deliberate: the allowlist is a decision made immediately
-before each Folder lock, not a setting that persists and gets reused out of habit.
+For a **manual** session, exactly **one** folder may be allowed, there is **no default**, and the
+pick is **cleared every time a session ends**. All three are deliberate: the allowlist is a
+decision made immediately before each Folder lock, not a setting that persists and gets reused out
+of habit. Scheduled windows do not use this pick at all — they carry their own folder (§4.2),
+precisely because clear-on-end makes the shared pick useless to them.
 
 - Picking is rejected during any active session (the allowlist is frozen at arm time), and in
   None mode no folder can be chosen at all.
@@ -218,6 +254,33 @@ before each Folder lock, not a setting that persists and gets reused out of habi
   allowed, and every guard treats it that way. This inverts v1, where an empty list was an
   early-return "no restriction" — getting it backwards would silently disable the folder guards
   on exactly the nights they matter most.
+
+### 4.4 Per-folder blocked executables
+
+A folder restriction cannot stop a **binary**. A built `.exe` does not need its source folder open
+to run, so being confined to `rust-training` does nothing to prevent launching
+`songbird-tiny\…\release\songbird.exe` — a different project's work, which is exactly the
+distraction the confinement was for. So each folder carries a list of executables killed while
+**that folder** is the allowed one (`blocks.json`, SYSTEM-owned; `FolderBlocks`).
+
+- **Keyed by folder, not by plan row or session.** The list belongs to the folder, so it is written
+  once and every row and manual session pointing there shares it, rather than drifting copies.
+- **Two entry shapes**, distinguished by whether the entry contains a directory separator: a
+  **path** matches that executable, or everything beneath it if it names a directory
+  (`PathRules.IsUnder`, reused); a **bare name** matches that image wherever it lives.
+- Resolved and **frozen at arm time** like everything else the guards act on, split into path- and
+  name-shaped lists so the 500ms poll does not re-classify them. Empty in None mode — there is no
+  allowed folder, and everything they name is already forbidden.
+- Enforced by the **service**, which needs each process's image path. `QueryFullProcessImageName`
+  with `PROCESS_QUERY_LIMITED_INFORMATION` rather than `Process.MainModule`, which fails across a
+  32/64-bit boundary and throws without `VM_READ`. A process whose path cannot be read is **left
+  alone**: refusing to kill what we could not identify is the safe direction here.
+- **Change control matches the plan's** (`BlockManager`, `BLOCK_CHANGE_DELAY_HOURS` = 24h):
+  adding a block applies immediately, removing one is staged. Blocks need their own rule because
+  they are invisible to §4.2's comparison — deleting an entry changes no window, mode or folder, so
+  `IsAtLeastAsStrict` would wave it through, and the blocks would become the one part of the system
+  switchable off on an impulse. Compared **per folder**, so moving a block from one folder to
+  another counts as a relaxation despite the total staying the same.
 
 ---
 
@@ -318,8 +381,9 @@ oblivion-spellbreaker/
 ```
 
 State under `C:\ProgramData\Spellbreaker\` (SYSTEM-owned, Users read-only):
-`session.json` (the frozen live lock), `config.json` (denylist, terminal lists, allowed folder),
-`plan.json` (weekly plan + any staged change), `spellbreaker.log`.
+`session.json` (the frozen live lock), `config.json` (denylist, terminal lists, the manual folder
+pick), `plan.json` (weekly plan + any staged change), `blocks.json` (per-folder exe blocks + any
+staged change), `spellbreaker.log`.
 
 ---
 
@@ -338,6 +402,11 @@ State under `C:\ProgramData\Spellbreaker\` (SYSTEM-owned, Users read-only):
 7. **M7 — Modes, weekly plan, terminal block.** `LockMode {Folder, None}`; per-weekday plan
    with the minute-by-minute strictness rule; None-mode terminal + VS Code kill; no default
    allowed folder and clear-on-end; in-tray plan editor; 5-minute advance warning.
+8. **M8 — Per-row folders, Undecided, per-folder exe blocks.** `LockMode.Undecided` for an
+   unfinished row (§4.1); `PlanEntry.Folder` so scheduled windows stop depending on the
+   cleared-on-end manual pick, with folder narrowing folded into the strictness rule; per-folder
+   blocked executables with their own staging (§4.4); in-row folder picker and a block editor in
+   the tray.
 
 ---
 

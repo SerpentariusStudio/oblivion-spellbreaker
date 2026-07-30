@@ -32,6 +32,11 @@ public static class SessionManager
                 $"Rejected: duration must be {Constants.MinSessionMinutes}–{Constants.MaxSessionMinutes} minutes (got {minutes}).");
         }
 
+        // Undecided describes an unfinished plan row, not a lock. There is nothing for it to
+        // enforce, so starting one manually is a request with no meaning rather than a no-op.
+        if (!mode.Locks())
+            return new StartResult(false, $"Rejected: '{mode.ToWord()}' is not something to lock into.");
+
         var config = Store.LoadConfig();
         if (mode == LockMode.Folder && config.VsCodeAllowedRoots.Count == 0)
         {
@@ -58,6 +63,7 @@ public static class SessionManager
                 existing);
         }
 
+        var roots = RootsFor(mode, config.VsCodeAllowedRoots);
         var state = new SessionState
         {
             Active = true,
@@ -67,15 +73,56 @@ public static class SessionManager
             DurationMinutes = minutes,
             // Freeze everything NOW; live config edits won't affect this session.
             FrozenDenylist = NormalizeAll(config.Denylist).ToList(),
-            FrozenVsCodeAllowedRoots = RootsFor(mode, config.VsCodeAllowedRoots),
+            FrozenVsCodeAllowedRoots = roots,
             FrozenExplorerAllowedRoots = RootsFor(mode, config.ExplorerAllowedRoots),
             FrozenTerminalGuiDenylist = NormalizeAll(config.TerminalGuiDenylist).ToList(),
             FrozenTerminalShellDenylist = NormalizeAll(config.TerminalShellDenylist).ToList(),
             FrozenNoneModeDenylist = NormalizeAll(config.NoneModeDenylist).ToList(),
         };
+        FreezeBlocks(state, roots);
+
         Store.SaveState(state);
         return new StartResult(true,
             $"Session started: {minutes} minute(s), {mode.ToWord()} mode. No early exit.", state);
+    }
+
+    /// <summary>
+    /// Freeze the exe blocks belonging to <paramref name="roots"/> into
+    /// <paramref name="state"/>, split into path-shaped and name-shaped entries so the enforcer does
+    /// not have to re-classify them on every 500ms poll.
+    ///
+    /// <para>No-op unless the mode actually allows a folder: in None mode there is no folder whose
+    /// blocks could apply, and everything they name is already forbidden.</para>
+    /// </summary>
+    public static void FreezeBlocks(SessionState state, IReadOnlyCollection<string> roots)
+    {
+        if (state.Mode != LockMode.Folder || roots.Count == 0) return;
+
+        var (paths, names) = SplitBlockEntries(Store.LoadBlocks().Active.ForAll(roots));
+        state.FrozenBlockedExePaths = paths;
+        state.FrozenBlockedExeNames = names;
+    }
+
+    /// <summary>
+    /// Classify block entries into path-shaped and name-shaped, the distinction being a directory
+    /// separator: <c>…\release\songbird.exe</c> is a location, <c>songbird.exe</c> is an image name
+    /// that matches wherever it lives. Kept separate from <see cref="FreezeBlocks"/> so the rule can
+    /// be exercised without a blocks.json on disk.
+    /// </summary>
+    public static (List<string> Paths, List<string> Names) SplitBlockEntries(IEnumerable<string> entries)
+    {
+        var paths = new List<string>();
+        var names = new List<string>();
+
+        foreach (var entry in entries)
+        {
+            var text = entry.Trim();
+            if (text.Length == 0) continue;
+
+            if (text.Contains('\\') || text.Contains('/')) paths.Add(text);
+            else names.Add(Normalize(text));
+        }
+        return (paths, names);
     }
 
     /// <summary>
