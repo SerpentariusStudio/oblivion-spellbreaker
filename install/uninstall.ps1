@@ -7,6 +7,9 @@
     not grant an "early exit" mid-session. Removing it while locked still leaves the
     machine usable; it just stops future enforcement.
 #>
+# See install.ps1: without [CmdletBinding()] a mistyped "-KeepDatas" would be ignored in
+# silence and take the data directory with it.
+[CmdletBinding()]
 param(
     [string]$InstallDir = "C:\Program Files\Spellbreaker",
     [switch]$KeepData

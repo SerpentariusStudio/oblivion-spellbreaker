@@ -66,7 +66,7 @@ public static class Store
 
     /// <summary>
     /// Read the weekly plan. A missing/unreadable file yields the default (every night
-    /// 17:00–05:00 in None mode) <b>without</b> writing — the read-only tray must not try to
+    /// 19:00–05:00 in None mode) <b>without</b> writing — the read-only tray must not try to
     /// create it; the service seeds the file explicitly via <see cref="SeedPlanIfMissing"/>.
     /// </summary>
     public static PlanState LoadPlan()
@@ -128,14 +128,24 @@ public static class Store
     /// <b>migrated</b> rather than reset: its single nightly window becomes the same window on
     /// all seven days, in None mode — which is what that window meant once modes existed.
     /// Migrating rather than defaulting matters because the two could differ (a user who had
-    /// moved the window to 20:00–06:00 would otherwise silently get 17:00–05:00 back).
+    /// moved the window to 20:00–06:00 would otherwise silently get 19:00–05:00 back).
+    ///
+    /// <para><paramref name="enabled"/> false seeds the same rows with the master switch off, so
+    /// nothing can arm until the switch is ticked. It exists for <c>install.ps1 -NoPlan</c>:
+    /// installing during the nightly window otherwise locks the machine the moment the service
+    /// starts, before there is any chance to look at the schedule. It is honoured only on the
+    /// seeding path — an existing plan is never touched, so this can't become a delay-free way to
+    /// switch a live plan off.</para>
     /// </summary>
-    public static void SeedPlanIfMissing()
+    /// <returns>True if a plan was written; false if one was already there.</returns>
+    public static bool SeedPlanIfMissing(bool enabled = true)
     {
-        if (File.Exists(Constants.PlanFile)) return;
+        if (File.Exists(Constants.PlanFile)) return false;
 
-        var migrated = TryMigrateLegacySchedule();
-        SavePlan(migrated ?? PlanState.Default());
+        var seed = TryMigrateLegacySchedule() ?? PlanState.Default();
+        if (!enabled) seed.Active.Enabled = false;
+        SavePlan(seed);
+        return true;
     }
 
     /// <summary>

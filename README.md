@@ -76,6 +76,19 @@ dotnet src\Spellbreaker.Tray\bin\Release\net8.0-windows\Spellbreaker.Tray.dll
 This publishes to `C:\Program Files\Spellbreaker`, registers the hardened service, locks
 `C:\ProgramData\Spellbreaker`, and adds the tray to logon autostart.
 
+The service seeds the default weekly plan the moment it starts — every night 19:00–05:00 in
+`none` mode — and arms it on the first poll, so an install run at 22:00 blacks the machine out
+seconds later. To avoid that, install with the plan switched off:
+
+```powershell
+./install/install.ps1 -NoPlan
+```
+
+That seeds the same seven rows with **Plan enabled** unticked; nothing arms until you tick it in
+the tray, and ticking it is a tightening, so it takes effect immediately (no 24h wait). `-NoPlan`
+only applies to a *fresh* install — an existing `plan.json` is left exactly as it is, so the
+installer can never become a delay-free way to switch a live plan off.
+
 To remove (elevated): `./install/uninstall.ps1`
 
 ## The three modes

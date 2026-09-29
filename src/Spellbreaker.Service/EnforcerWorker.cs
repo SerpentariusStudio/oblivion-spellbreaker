@@ -20,7 +20,7 @@ public sealed class EnforcerWorker : BackgroundService
     {
         Log.Write("Enforcer started.");
 
-        // Make sure a plan exists on disk (default: every night 17:00–05:00 in None mode, or a
+        // Make sure a plan exists on disk (default: every night 19:00–05:00 in None mode, or a
         // migration of a v1 schedule.json) so the tray can read and edit it.
         Store.SeedPlanIfMissing();
         Store.SeedBlocksIfMissing();

@@ -4,9 +4,9 @@ namespace Spellbreaker.Core;
 
 /// <summary>
 /// One recurring lock window in the weekly plan, expressed in <b>local</b> wall-clock time.
-/// A window may wrap midnight (17:00 → 05:00 is the default night), which is the whole point:
+/// A window may wrap midnight (19:00 → 05:00 is the default night), which is the whole point:
 /// the block should straddle the night. It belongs to the day it <i>starts</i> on — a Monday
-/// 17:00–05:00 entry runs into Tuesday morning and is still "Monday's".
+/// 19:00–05:00 entry runs into Tuesday morning and is still "Monday's".
 ///
 /// <para>Times are local so "5pm" means 5pm on the wall through clock changes; the enforcer
 /// converts a concrete occurrence's end to an absolute UTC instant when it arms, so a lock
@@ -122,7 +122,7 @@ public sealed class WeeklyPlan
         Entries.Where(e => e.Day == day).OrderBy(e => e.StartLocal);
 
     /// <summary>
-    /// The default plan: every night 17:00–05:00 in <see cref="LockMode.None"/>. Daytime is
+    /// The default plan: every night 19:00–05:00 in <see cref="LockMode.None"/>. Daytime is
     /// left unlocked — that is what manual Folder sessions are for.
     /// </summary>
     public static WeeklyPlan DefaultPlan() => new()
@@ -132,7 +132,7 @@ public sealed class WeeklyPlan
             .Select(d => new PlanEntry
             {
                 Day = d,
-                StartLocal = new TimeOnly(17, 0),
+                StartLocal = new TimeOnly(19, 0),
                 EndLocal = new TimeOnly(5, 0),
                 Mode = LockMode.None,
             })

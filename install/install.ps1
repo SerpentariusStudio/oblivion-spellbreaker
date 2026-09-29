@@ -10,14 +10,26 @@
     UAC elevation (and, ultimately, Safe Mode) — deliberately above the 20-minute impulse,
     not NSA-proof.
 
+    A fresh install arms the default weekly plan (every night 19:00–05:00 in NONE mode) as soon
+    as the service starts, so installing during those hours locks the machine on the spot. Pass
+    -NoPlan to seed the same schedule with the master switch OFF and turn it on yourself later.
+
     KEEP THIS FILE SAVED AS UTF-8 *WITH BOM*. Windows PowerShell 5.1 reads a BOM-less .ps1
     as ANSI, which turns the em dashes below into "â€”" — and that trailing byte decodes to
     a curly quote, which PowerShell honours as a string terminator. The Write-Host strings
     in step 8 then end early and the rest of the block leaks out as literal output.
 #>
+# [CmdletBinding()] is load-bearing, not decoration: without it a plain param() block quietly
+# swallows unrecognised arguments into $args, so a mistyped "-NoPlans" would install with the
+# plan ARMED and say nothing about it — the exact lockout the flag exists to prevent. With it,
+# an unknown parameter is a hard binding error before any of this runs. (Parameter names are
+# case-insensitive either way: -NoPlan, -noplan and -NOPLAN are all the same switch.)
+[CmdletBinding()]
 param(
     [string]$InstallDir = "C:\Program Files\Spellbreaker",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # Install without arming the weekly plan. See step 9.
+    [switch]$NoPlan
 )
 
 $ErrorActionPreference = "Stop"
@@ -109,14 +121,42 @@ if (Test-Path $extSource) {
     Write-Host "VS Code guard extension source not found at $extSource — skipped." -ForegroundColor Yellow
 }
 
-# 9. Start it now.
+# 9. Seed the weekly plan BEFORE the service can. Left to itself the service materialises the
+#    default plan — every night 19:00–05:00 in NONE mode — and arms it on its first poll, so an
+#    install that happens to run at 22:00 blacks the machine out seconds later with no chance to
+#    look at the schedule first. -NoPlan writes the same seven rows with "Plan enabled" unticked:
+#    nothing arms until you tick it in the tray, and ticking it is a tightening, so it applies
+#    immediately rather than waiting out the 24h delay.
+#
+#    The service exe writes the file (--seed-plan-disabled) instead of this script hand-rolling
+#    JSON, so the on-disk shape keeps a single definition in Store/PlanState.
+$planFile = Join-Path $dataDir "plan.json"
+if ($NoPlan) {
+    if (Test-Path $planFile) {
+        Write-Host "-NoPlan: a plan already exists at $planFile; leaving it exactly as it is." -ForegroundColor Yellow
+        Write-Host "  Weakening a live plan is the tray editor's job (24h delay). To start over," -ForegroundColor Yellow
+        Write-Host "  delete that file from this elevated prompt and re-run with -NoPlan." -ForegroundColor Yellow
+    } else {
+        & $serviceExe --seed-plan-disabled
+        if ($LASTEXITCODE -ne 0) { throw "Seeding a disabled plan failed (exit $LASTEXITCODE). Aborting rather than starting the service, which would arm the default plan." }
+    }
+}
+
+# 10. Start it now.
 & sc.exe start $svc | Out-Null
 Start-Process $trayExe -ErrorAction SilentlyContinue
 
 Write-Host "Done. Service '$svc' is running and set to auto-start." -ForegroundColor Green
 Write-Host "Default denylist is created at $dataDir\config.json (editable only while idle)." -ForegroundColor Green
-Write-Host "Weekly plan is ON by default: every night 17:00-05:00 in NONE mode ($dataDir\plan.json)." -ForegroundColor Green
-Write-Host "  None mode = no folder allowed, no terminal, no VS Code. Edit it in the tray." -ForegroundColor Green
+if ($NoPlan) {
+    Write-Host "Weekly plan is seeded but OFF (-NoPlan): the usual 19:00-05:00 NONE rows are in" -ForegroundColor Green
+    Write-Host "  $dataDir\plan.json and will never arm until you tick 'Plan enabled' in the tray." -ForegroundColor Green
+    Write-Host "  Ticking it is a tightening, so it takes effect immediately - choose your moment." -ForegroundColor Green
+} else {
+    Write-Host "Weekly plan is ON by default: every night 19:00-05:00 in NONE mode ($dataDir\plan.json)." -ForegroundColor Green
+    Write-Host "  None mode = no folder allowed, no terminal, no VS Code. Edit it in the tray." -ForegroundColor Green
+    Write-Host "  Re-run with -NoPlan on a clean install to start with the plan switched off." -ForegroundColor Green
+}
 Write-Host "  Tightening applies immediately; anything that weakens the plan waits 24h and never" -ForegroundColor Green
 Write-Host "  cuts the current night short. An existing schedule.json is migrated automatically." -ForegroundColor Green
 Write-Host "There is NO allowed folder by default for MANUAL sessions, and the pick is cleared when" -ForegroundColor Green

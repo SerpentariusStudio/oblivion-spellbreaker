@@ -37,7 +37,7 @@ public partial class PlanEditorWindow : Window
         private string? _folder;
 
         public string Day { get; set; } = "mon";
-        public string Start { get; set; } = "17:00";
+        public string Start { get; set; } = "19:00";
         public string End { get; set; } = "05:00";
 
         /// <summary>
